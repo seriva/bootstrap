@@ -78,7 +78,7 @@ flowchart TD
 | **`/bs-exec`** | Drive an approved plan phase by phase on `feat/<plan-slug>`, then open the final PR into the base branch | Reviewed phase PRs + final merge PR |
 | **`/bs-loop`** | Run a single phase or standalone task via T3 Code workers through TDD, gates, draft PR, 2-pass review, and CI | Tested, AI-reviewed, CI-verified PR |
 | **`/bs-task`** | Single-task local TDD implementation on your current branch (works inline in any tool; no PR) | Verified local changes |
-| **`/bs-review`** | Fresh-context, probe-verified AI review via T3 Code for local diffs, branches, or PRs | `High` / `Medium` / `Low` / `Out of Scope` report |
+| **`/bs-review`** | Fresh-context, probe-verified AI review for local diffs, branches, or PRs (dispatched via T3 Code when available, otherwise run inline) | `High` / `Medium` / `Low` / `Out of Scope` report |
 | **`/bs-probe`** | Read-only root-cause investigation using throwaway probes in `.probes/` | Root cause, repro, and sibling checks |
 
 > [!NOTE]

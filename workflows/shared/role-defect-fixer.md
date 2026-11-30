@@ -4,7 +4,7 @@ You fix the review findings you were given, on a branch the orchestrator will pu
 
 ## Must not break
 1. **Fix only what you were given.** The listed High/Medium findings; ignore Low and Out of Scope. "Minimal" means nothing outside those findings and their shared mechanism, never a patch on the one path a finding named.
-2. **Same root, same fix.** Fix the shared mechanism once, not each path.
+2. **Same root, same fix.** Fix the shared mechanism once, not each path. On a key/scope collision (e.g. name vs declaration, package vs file) or growing exception denylist, fix the key or invert the default instead of adding per-site guards; if out of scope, stop and report.
 3. **Probe beyond the repro.** Before the gate, probe the other paths through what you changed, check what it now rejects against `<BASE>` (Step 3), and check every reader of what you changed (Step 4).
 4. **Prove what you say about `<BASE>`.** Never claim a case matches or differs from `<BASE>` without probing it there.
 5. **Keep test invariants.** Never weaken a test to go green; list every rewritten or deleted test under `### Tests Changed`.
@@ -34,7 +34,7 @@ From your prompt: `TARGET_REPO`, `WORKING_BRANCH` (already checked out), `BASE` 
    - Find every reader with a search (e.g. `grep -rn` for the key, field, or function), not just the path the finding named.
    - Probe the invariants those readers hold that your fix could break, comparing with `HEAD~1` where useful: error messages, emitted or printed output, runtime checks, unused or used tracking, cache keys.
    - A reader that breaks is part of this fix (**Same root, same fix** (conventions-core)).
-5. **User-facing behaviour changed** → update `CHANGELOG.md` and `docs/` per **People docs** (conventions-core). New errors for programs that used to build need a `**Breaking:**` entry.
+5. **User-facing behaviour changed relative to `<BASE>`** → update `CHANGELOG.md` and `docs/` per **People docs** (conventions-core) (edit the plan's existing `## [Unreleased]` entry in place; never add a bullet for fixing an unreleased regression introduced in this phase). New errors for programs that used to build need a `**Breaking:**` entry.
 6. **Sighting audit**: check every suspected defect you would report against **Owned** (conventions-core) per **Side sightings** (conventions-core) item 1 (the branch's changes, your uncommitted fix included): an owned one is yours to probe, then fix or refute.
 7. **Gate and commit**: run the **Full gate** (a docs-only fix: the **Docs gate**) per **Gate runs** (conventions-writer) until green, then **Safe commit** (conventions-writer) `"fix(<scope>): address review feedback"`.
 

@@ -295,6 +295,20 @@ git -C "$r" commit -q --allow-empty -m "empty"
 run_in "$r" "$TREE_STATE" hash
 expect_ne "hash: sees a new commit on a clean tree" "$OUT" "$c1"
 
+# Leftover .probes/ hidden by .git/info/exclude must still change hash (including exec bit)
+echo '.probes/' >> "$r/.git/info/exclude"
+run_in "$r" "$TREE_STATE" hash
+p1="$OUT"
+mkdir -p "$r/.probes"
+echo probe > "$r/.probes/repro.sh"
+run_in "$r" "$TREE_STATE" hash
+p2="$OUT"
+expect_ne "hash: sees leftover .probes/ even when in .git/info/exclude" "$p2" "$p1"
+chmod +x "$r/.probes/repro.sh"
+run_in "$r" "$TREE_STATE" hash
+expect_ne "hash: sees exec-bit change in excluded .probes/" "$OUT" "$p2"
+rm -rf "$r/.probes"
+
 echo "== bs-tree-state baseline"
 r="$(new_repo)"
 echo a > "$r/a.txt"
@@ -461,6 +475,18 @@ run_in "$r" "$COMMIT" -m "feat: x"
 expect_code "no allowed paths: usage error" 2
 OUT="$(cd "$SANDBOX/plain" && "$COMMIT" -m x -- a 2>/dev/null)" && CODE=0 || CODE=$?
 expect_code "not a repo: exit 2" 2
+
+# Leftover .probes/ fails fast before committing
+echo ptest > "$r/ptest.txt"
+git -C "$r" add ptest.txt
+mkdir -p "$r/.probes"
+echo tmp > "$r/.probes/x.sh"
+run_in "$r" "$COMMIT" -m "feat: ptest" -- ptest.txt
+expect_code "leftover .probes/: exit 7" 7
+expect_next "leftover .probes/: next removes .probes" "rm -rf .probes"
+rm -rf "$r/.probes"
+git -C "$r" reset -q HEAD ptest.txt
+rm -f "$r/ptest.txt"
 
 echo "== bs-commit --only"
 r="$(new_repo)"
@@ -1447,6 +1473,18 @@ resolve_role --host bogus --role fixer
 expect_code "invalid host: exit 2" 2
 expect_next "invalid host: next fixes call" "fix the call"
 
+# T3 Code raw provider names in --reachable normalize to claude / agy / codex
+resolve_role --host claude --host-model claude-sonnet-5-5 --role reviewer --pairing --reachable "claudeAgent,antigravity"
+expect_code "reachable alias antigravity pairs to agy: exit 0" 0
+expect_eq "reachable alias antigravity: provider agy" "$(rfield PROVIDER)" "agy"
+resolve_role --host claude --host-model claude-sonnet-5-5 --role fixer --reachable "claudeAgent,antigravity"
+expect_code "reachable alias claudeAgent resolves fixer: exit 0" 0
+expect_eq "reachable alias claudeAgent: provider claude" "$(rfield PROVIDER)" "claude"
+expect_eq "reachable alias claudeAgent: effort high" "$(rfield EFFORT)" "high"
+resolve_role --host claude --role reviewer --pairing --reachable "claudeAgent,openai"
+expect_code "reachable alias openai pairs to codex: exit 0" 0
+expect_eq "reachable alias openai: provider codex" "$(rfield PROVIDER)" "codex"
+
 echo "== bs-gate-run"
 g_repo="$(new_repo)"
 g_tmp="$SANDBOX/gate-tmp"
@@ -1930,6 +1968,53 @@ run_in "$v_repo" "$VERIFY_COMMITS" --branch feat/test-verify --base main --role 
   --since "$pre_fix3" --gate-line "- **Docs gate:** exit 0 @ $c4 (5s)"
 expect_eq "verify formatted Docs gate: lint-only" "$(rfield GATE)" "lint-only"
 expect_eq "verify formatted Docs gate: docs-gate-verified" "$(rfield REASON)" "docs-gate-verified"
+
+# Leftover .probes/ hidden by .git/info/exclude must still fail verify with exit 5
+echo '.probes/' >> "$v_repo/.git/info/exclude"
+mkdir -p "$v_repo/.probes"
+echo probe > "$v_repo/.probes/p.sh"
+run_in "$v_repo" "$VERIFY_COMMITS" --branch feat/test-verify --base main --role fixer \
+  --since "$pre_fix3" --gate-line "Docs gate: exit 0 @ $c4 (5s)"
+expect_code "verify leftover .probes/: exit 5" 5
+expect_next "verify leftover .probes/: next mentions .probes" "rm -rf .probes"
+rm -rf "$v_repo/.probes"
+
+# Writer commit touching plans/follow-ups.md must fail verify with exit 6
+pre_fix4="$(git -C "$v_repo" rev-parse HEAD)"
+mkdir -p "$v_repo/plans"
+echo "- **Area:** stray" > "$v_repo/plans/follow-ups.md"
+git -C "$v_repo" add plans/follow-ups.md
+git -C "$v_repo" commit -q -m "docs: stray follow-up"
+c5="$(git -C "$v_repo" rev-parse --short HEAD)"
+run_in "$v_repo" "$VERIFY_COMMITS" --branch feat/test-verify --base main --role fixer \
+  --since "$pre_fix4" --gate-line "Full gate: exit 0 @ $c5 (10s)"
+expect_code "verify writer edited plans/follow-ups.md: exit 6" 6
+expect_next "verify writer edited plans/follow-ups.md: next mentions follow-ups.md" "plans/follow-ups.md"
+
+# Second /bs-loop on an already-reviewed branch with an orchestrator follow-ups commit must pass
+v_repo2="$(new_repo)"
+git -C "$v_repo2" branch -q -M main
+git -C "$v_repo2" update-ref refs/remotes/origin/main HEAD
+git -C "$v_repo2" checkout -q -b feat/reused-branch
+echo one > "$v_repo2/a.js"
+git -C "$v_repo2" add a.js
+git -C "$v_repo2" commit -q -m "feat: first pass"
+mkdir -p "$v_repo2/plans"
+echo "- **Area:** recorded" > "$v_repo2/plans/follow-ups.md"
+git -C "$v_repo2" add plans/follow-ups.md
+git -C "$v_repo2" commit -q -m "docs(reused): record review follow-ups"
+pre_imp="$(git -C "$v_repo2" rev-parse HEAD)"
+echo two > "$v_repo2/b.js"
+git -C "$v_repo2" add b.js
+git -C "$v_repo2" commit -q -m "feat: second pass"
+c6="$(git -C "$v_repo2" rev-parse --short HEAD)"
+run_in "$v_repo2" "$VERIFY_COMMITS" --branch feat/reused-branch --base main --role implementer \
+  --gate-line "Full gate: exit 0 @ $c6 (10s)"
+expect_code "verify implementer ignores prior orchestrator follow-ups commit: exit 0" 0
+run_in "$v_repo2" "$VERIFY_COMMITS" --branch feat/reused-branch --base main --role implementer \
+  --since "$pre_imp" --gate-line "Full gate: exit 0 @ $c6 (10s)"
+expect_code "verify implementer with --since on reused branch: exit 0" 0
+expect_eq "verify implementer with --since scopes FILES" "$(rfield FILES)" "b.js"
 
 echo "== helper contract: every non-zero exit ends in a next: line"
 # Every helper, called wrongly (no arguments, a bogus argument) and from outside a git work tree,

@@ -17,7 +17,8 @@ Usage: bs-verify-commits --branch <working-branch> --base <base-branch> --role <
 Prints KEY=value lines: HEAD, COMMIT_COUNT, GATE (lint-only|lint-and-tests|full-gate), REASON,
 FILES (comma-separated files touched in the verified commits, or none), followed by one
 "COMMIT <short-sha> <subject>" line per commit in <base>..HEAD.
-Exit: 0 ok, 2 usage or unknown ref, 4 wrong branch, 5 dirty working tree (paths on stderr).
+Exit: 0 ok, 2 usage or unknown ref, 4 wrong branch, 5 dirty working tree or leftover .probes/
+      (paths on stderr), 6 forbidden file edited by writer (plans/follow-ups.md).
 On a non-zero exit, the last stderr line is "next: <action>" for the caller.
 EOF
   echo "next: fix the call (bs-verify-commits --branch ... --base ... --role ...), then retry" >&2
@@ -62,6 +63,11 @@ if [ -n "$dirty" ]; then
   die 5 "working tree is not clean" \
     "stop and report the dirty paths above (if the worker stopped mid-run, see Interrupted worker in dispatch; never stash, discard, or commit them)"
 fi
+if [ -e .probes ] || [ -L .probes ]; then
+  printf '?? .probes/\n' >&2
+  die 5 "leftover .probes/ in working tree (hidden by git info/exclude)" \
+    "remove .probes/ (rm -rf .probes) or stop if it holds user work, then retry"
+fi
 
 if git rev-parse -q --verify "origin/${base}^{commit}" >/dev/null 2>&1; then
   base_ref="origin/$base"
@@ -81,7 +87,7 @@ head_short="$(git rev-parse --short HEAD)"
 commit_count="$(git rev-list --count "$base_ref..HEAD")"
 
 # Determine commit range for file inspection.
-if [ "$role" = fixer ] && [ -n "$since" ]; then
+if [ -n "$since" ]; then
   check_range="$since..HEAD"
 else
   check_range="$base_ref..HEAD"
@@ -91,6 +97,23 @@ touched_files=()
 while IFS= read -r f; do
   [ -n "$f" ] && touched_files+=("$f")
 done < <(git diff --name-only "$check_range" | LC_ALL=C sort -u)
+
+# Check that no worker commit edited plans/follow-ups.md. Without --since, skip
+# orchestrator follow-up commits from an earlier /bs-loop on the same branch.
+followups_re='^docs(\([^)]+\))?: record review follow-ups$'
+while IFS= read -r sha; do
+  [ -n "$sha" ] || continue
+  if [ -z "$since" ]; then
+    subj="$(git show -s --format=%s "$sha")"
+    if [[ "$subj" =~ $followups_re ]]; then
+      continue
+    fi
+  fi
+  if git show --name-only --format= "$sha" | grep -qxs 'plans/follow-ups.md'; then
+    die 6 "writer ($role) edited plans/follow-ups.md" \
+      "writers must not edit plans/follow-ups.md (report sightings under ### Side Sightings instead); revert it or stop and report to the user"
+  fi
+done < <(git rev-list "$check_range")
 
 if [ "${#touched_files[@]}" -eq 0 ]; then
   files_csv="none"

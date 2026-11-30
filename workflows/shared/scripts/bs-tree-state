@@ -63,6 +63,13 @@ case "$cmd" in
         find "./$f" -type f -perm -u+x -not -path "*/.git/*"
         find "./$f" -type l -not -path "*/.git/*" -print -exec readlink {} \;
       done' _
+      # .probes/ is added to git info/exclude, so git status and ls-files --exclude-standard hide it.
+      if [ -e .probes ] || [ -L .probes ]; then
+        printf '.probes\n'
+        find ./.probes -type f -not -path '*/.git/*' -print -exec git hash-object --no-filters {} \;
+        find ./.probes -type f -perm -u+x -not -path '*/.git/*'
+        find ./.probes -type l -not -path '*/.git/*' -print -exec readlink {} \;
+      fi
     } | git hash-object --stdin
     ;;
   dirty)

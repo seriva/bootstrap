@@ -32,8 +32,8 @@ Orchestrated workflows (`/bs-exec`, `/bs-loop`, `/bs-review`) dispatch every wor
 ### Providers, Models & Routing
 Providers: `claude`, `agy`, `codex`, or `host` (= `HOST_PROVIDER`).
 - **`HOST_PROVIDER`**: the provider of the orchestrating T3 Code thread (`agy`, `claude`, `codex`, else `host`). Unsure → ask.
-- **Orchestrator reachability**: call `orchestrator_capabilities` once per run and collect all available providers (`--reachable <csv>`, including `HOST_PROVIDER` when listed). No `delegate_task` tool available → omit `--reachable` (running outside T3 Code; `bs-resolve-role` reports `PENDING_REVIEW` for reviews and stops for `/bs-loop`/`/bs-exec`).
-- **Resolve every role via `"{{BS_RESOLVE_ROLE}}"`** (never evaluate model, pairing, escalation, or routing rules by hand):
+- **Orchestrator reachability**: call `orchestrator_capabilities` once per run and collect all available providers (`--reachable <csv>`, including `HOST_PROVIDER` when listed). No `delegate_task` → omit `--reachable` (`bs-resolve-role` reports `PENDING_REVIEW` for orchestrated reviews and stops for `/bs-loop`/`/bs-exec`; standalone `/bs-review` runs inline).
+- **Resolve every role separately via `"{{BS_RESOLVE_ROLE}}"`** (never reuse one role's output for another — e.g. `--role fixer` sets `high` effort and fix escalation — and never evaluate routing rules by hand):
   ```bash
   "{{BS_RESOLVE_ROLE}}" --host "$HOST_PROVIDER" --host-model "<session-model>" \
     --role <implementer|phase-implementer|fixer|reviewer> \
@@ -56,7 +56,7 @@ Providers: `claude`, `agy`, `codex`, or `host` (= `HOST_PROVIDER`).
   - `pending-review`: say so in chat and report `PENDING_REVIEW`.
 
 ### Verify
-1. **Notify**: before dispatching, print `> 🤖 **Dispatching <Role>** to <provider> (<model>). Waiting for completion...` and note the time (`date +%s`). For `Defect Fixer`, also note `PRE_FIX_SHA="$(git rev-parse HEAD)"`.
+1. **Notify**: before dispatching, print `> 🤖 **Dispatching <Role>** to <provider> (<model>). Waiting for completion...` and note the time (`date +%s`). For writers (`Implementer`, `Defect Fixer`), also note `PRE_WORK_SHA="$(git rev-parse HEAD)"`.
 2. **Echo** (concise; the child thread and PR body keep the details): under `### 🤖 <Role> Output (<provider>, <M> min)`:
    - Reviews: verdict, every `High`/`Medium`/`Unresolved`/`Missed` finding, `Out of Scope` one-liners, and a probe count.
    - Implementation or fix: commit hashes + one-line summaries, gate line, and any `### Deviations`, `### Side Sightings`, `### Unconfirmed`, `### Tests Changed`, and `### Gate Changes`.
@@ -64,18 +64,18 @@ Providers: `claude`, `agy`, `codex`, or `host` (= `HOST_PROVIDER`).
    - Pass the real final reply: a reply that looks cut off or yielded early (e.g. `"Waiting for …"`, no gate line, sections split across messages) → read the child thread (`t3_thread_read`) first. The same holds for reviews (step 4).
    ```bash
    "{{BS_VERIFY_COMMITS}}" --branch "$WORKING_BRANCH" --base "$BASE_BRANCH" \
-     --role <implementer|fixer> [--since "$PRE_FIX_SHA"] \
+     --role <implementer|fixer> --since "$PRE_WORK_SHA" \
      --gate-line "<last line of reply>" [--unconfirmed]
    ```
-   - For `Defect Fixer`, always pass `--since "$PRE_FIX_SHA"`.
-   - Pass `--unconfirmed` if the reply says elsewhere a Full-gate command did not run (e.g. under `### Unconfirmed`).
+   - Always pass `--since "$PRE_WORK_SHA"` so checks scope to the worker's own commits.
+   - Pass `--unconfirmed` if the reply says elsewhere a Full-gate command did not run (e.g. under `### Unconfirmed`), or omits any `AGENTS.md` Full-gate command (e.g. `test:e2e`) from its reported results — never downgrade to `lint-and-tests`.
    - Gate per `GATE` (**Gate runs** (conventions-writer)):
      - `lint-only` → run only the **Lint** command.
      - `lint-and-tests` → run the **Lint** command and the `Test:` files of the phase's tasks (`Defect Fixer`: the test files in `FILES`).
      - `full-gate` → report `REASON` in chat and any run summary (e.g. `sha-mismatch`, `missing-gate-line`, `non-zero-or-incomplete`, `unconfirmed`) so it is clear why the full gate re-ran, then run the **Full gate** yourself.
    - Never skip or mask the gate's exit code. You cannot run a command either (e.g. no browsers) → stop and report it; never merge or mark a PR ready on a partial gate.
 4. **Check reviews**:
-   - Check the tree: HEAD must still be `$WORKING_BRANCH` and `git status --porcelain` clean (standalone `/bs-review` uses `bs-tree-state` hash instead).
+   - Check the tree: HEAD must still be `$WORKING_BRANCH`, `git status --porcelain` clean, and `.probes/` absent (`[ ! -e .probes ]`, since `git status` excludes it; standalone `/bs-review` uses `bs-tree-state` hash instead).
    - Verify the expected reply sections are present.
 5. **Comparing revisions**: never check out another revision into the working tree; use `"{{BS_WORKTREE}}" add`.
 6. **On a mismatch or a red gate**:

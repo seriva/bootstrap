@@ -112,6 +112,11 @@ delegate_reaches() {
   IFS=',' read -ra _items <<< "$reachable_csv"
   for item in "${_items[@]}"; do
     item="${item//[[:space:]]/}"
+    case "$item" in
+      claudeAgent) item="claude" ;;
+      antigravity) item="agy" ;;
+      openai | codexAgent) item="codex" ;;
+    esac
     [ "$item" = "$p" ] && return 0
   done
   return 1
