@@ -21,7 +21,7 @@ Invoking `/bs-exec` authorizes managing plan branches, running `/bs-loop` per ph
 ### Setup
 1. **Mode & Role Flags**:
    - `AUTO_MODE=true` with `--auto`, else `false`.
-   - Resolve `IMPLEMENTER`, `REVIEWER`, and their models per **Dispatch** (dispatch).
+   - Resolve `IMPLEMENTER`, `FIXER`, `REVIEWER`, and their models via `bs-resolve-role` per **Dispatch** (dispatch).
 2. **Target & Plan (`$PLAN_FILE`)**:
    - Resolve `$TARGET_REPO` and read `AGENTS.md` per **Target** (conventions-core).
    - `$PLAN_FILE`: the explicit plan path, else the one plan `"{{BS_PLAN_STATE}}" active` lists (if several, ask).

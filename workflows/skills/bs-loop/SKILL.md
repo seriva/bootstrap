@@ -19,7 +19,7 @@ Invoking `/bs-loop` authorizes discovering target repos, branching, committing, 
 
 ## Operational Workflow
 
-- **Role & Model Flags**: resolve `IMPLEMENTER`, `REVIEWER`, and their models per **Dispatch** (dispatch), e.g. `/bs-loop --pairing --reviewer-model=<model> <task>`.
+- **Role & Model Flags**: resolve `IMPLEMENTER`, `FIXER`, `REVIEWER`, and their models via `bs-resolve-role` per **Dispatch** (dispatch), e.g. `/bs-loop --pairing --reviewer-model=<model> <task>`.
 
 ### Target & Plan Check
 1. Resolve `$TARGET_REPO` and read `AGENTS.md` per **Target** (conventions-core).
@@ -80,7 +80,7 @@ Review `$WORKING_BRANCH` against `origin/$BASE_BRANCH`. Always diff against the 
 - Name each in chat and persist it via `"{{BS_REVIEW_STATE}}" record "$WORKING_BRANCH" --defer "<item>"` (and kept gate changes via `--keep-gate "<file: what it stops checking>"`).
 - Before Pass 2 (or any later pass), **Record Follow-ups**, and **Update PR Body**, read `"{{BS_REVIEW_STATE}}" get "$WORKING_BRANCH"` and carry every `DEFERRED` and `KEPT_GATE` line verbatim so nothing is dropped across passes or resumed sessions.
 
-**Fix Turn** (max 1): dispatch `Defect Fixer` (**Prompts**) on `IMPLEMENTER` with the Pass 1 High/Medium findings left after triage.
+**Fix Turn** (max 1): resolve role `fixer` via `bs-resolve-role` (**Dispatch** (dispatch); escalates model/effort unless disabled) and dispatch `Defect Fixer` (**Prompts**) with the Pass 1 High/Medium findings left after triage.
 - It commits the fix as `"fix(<scope>): address review feedback"`. Verify it per **Verify** (dispatch), then `git push` and record `"{{BS_REVIEW_STATE}}" record "$WORKING_BRANCH" --fix-used [--fix-sha <sha>]... --pass "Fix"` → **Pass 2**.
 - Red gate → still push and run `"{{BS_REVIEW_STATE}}" record "$WORKING_BRANCH" --fix-used --pass "Fix"` so the PR records the spent Fix Turn for **States** (dispatch), then `BLOCKED_BY_DEFECTS` (**Finalize PR**).
 
