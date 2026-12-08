@@ -41,6 +41,7 @@ Providers: `claude`, `agy`, `codex`, or `host` (= `HOST_PROVIDER`).
     [--implementer-model <m>] [--reviewer-model <m>] \
     [--reachable "<csv>"]
   ```
+  - **Forward optional role/model flags (`--pairing`, `--implementer`, `--reviewer`, `--implementer-model`, `--reviewer-model`) ONLY when the user explicitly passed them.** Never add `--pairing` or pick another provider on your own: dispatching `Code Reviewer` as a fresh `delegate_task` child thread on `HOST_PROVIDER` already satisfies `NO SELF-REVIEW`.
   - Prints `PROVIDER`, `VIA`, `MODEL`, `EFFORT`, `ON_UNAVAILABLE`, `NOTE`.
   - `NOTE` is not `none` → say it in chat.
 - **Execute per `VIA`**:

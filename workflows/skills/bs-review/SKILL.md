@@ -12,7 +12,7 @@ Invoking `/bs-review` audits a diff using `/bs-probe` (`{{BS_PROBE_SKILL}}`) and
 > [!IMPORTANT]
 > **Role Distinction:**
 > - **Top-level caller**:
->   - **With `delegate_task` (or called by `/bs-loop`)**: **NO SELF-REVIEW.** Dispatch `Code Reviewer` via `delegate_task` (**Dispatch** (dispatch)); supports `--reviewer=<provider>`, `--pairing`, `--reviewer-model=<model>`. `REVIEWER` unreachable (or `/bs-loop` without `delegate_task`) → `PENDING_REVIEW` and stop.
+>   - **With `delegate_task` (or called by `/bs-loop`)**: **NO SELF-REVIEW** (never review inline; dispatch `Code Reviewer` as a fresh child thread via `delegate_task` per **Dispatch** (dispatch)). Stays on `HOST_PROVIDER` by default — pass `--reviewer=<provider>`, `--pairing`, or `--reviewer-model=<model>` only when the user explicitly supplied them. `REVIEWER` unreachable (or `/bs-loop` without `delegate_task`) → `PENDING_REVIEW` and stop.
 >   - **Standalone without `delegate_task`**: run Step 1, follow `{{BS_ROLE_REVIEWER}}` inline (Step 2), then Step 3 cleanup and tree-state check.
 > - **Inside dispatched `Code Reviewer` thread**: do NOT dispatch; follow `{{BS_ROLE_REVIEWER}}` on `<DIFF_TARGET>` and `<BASE>` in `<REVIEW_WORKDIR>`.
 
