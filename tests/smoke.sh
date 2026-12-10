@@ -130,7 +130,7 @@ check "sync writes nothing into a repo without Part 1" test "$(tree_hash "$targe
 echo "== install.sh"
 home="$SANDBOX/home"
 # Create every host's config dir so all install targets are exercised.
-mkdir -p "$home/.gemini" "$home/.claude" "$home/.codex" "$home/.config/Code/User"
+mkdir -p "$home/.gemini" "$home/.claude" "$home/.codex" "$home/.pi" "$home/.config/Code/User"
 install_env=(env HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share")
 # Local model override replaces chosen defaults and leaves the others alone (empty disables fix escalation).
 mkdir -p "$home/.config/bootstrap"
@@ -141,17 +141,20 @@ BS_FIX_MODEL_CODEX=""
 EOF
 # Leftovers of an earlier install (a dropped skill, a pre-rename skill, a dropped script) next to the user's own files.
 mkdir -p "$home/.claude/skills/bs-dropped" "$home/.claude/skills/dev-loop" "$home/.claude/skills/own-skill" \
-  "$home/.claude/commands" "$home/.config/Code/User/prompts" "$home/.local/share/bootstrap/scripts"
+  "$home/.claude/commands" "$home/.pi/agent/prompts" "$home/.pi/agent/skills/bs-dropped" "$home/.config/Code/User/prompts" "$home/.local/share/bootstrap/scripts"
 touch "$home/.claude/commands/bs-dropped.md" "$home/.claude/commands/own-command.md" \
+  "$home/.pi/agent/prompts/bs-dropped.md" "$home/.pi/agent/prompts/own.md" \
   "$home/.config/Code/User/prompts/bs-dropped.prompt.md" "$home/.config/Code/User/prompts/own.prompt.md" \
   "$home/.local/share/bootstrap/conventions.md" "$home/.local/share/bootstrap/scripts/bs-dropped"
 check "install succeeds" "${install_env[@]}" "$INSTALL"
 for stale in .claude/skills/bs-dropped .claude/skills/dev-loop .claude/commands/bs-dropped.md \
+  .pi/agent/prompts/bs-dropped.md .pi/agent/skills/bs-dropped \
   .config/Code/User/prompts/bs-dropped.prompt.md .local/share/bootstrap/conventions.md \
   .local/share/bootstrap/scripts/bs-dropped; do
   check_not "install removes stale $stale" test -e "$home/$stale"
 done
-for own in .claude/skills/own-skill .claude/commands/own-command.md .config/Code/User/prompts/own.prompt.md; do
+for own in .claude/skills/own-skill .claude/commands/own-command.md .pi/agent/prompts/own.md \
+  .config/Code/User/prompts/own.prompt.md; do
   check "install keeps the user's $own" test -e "$home/$own"
 done
 check "models.env override is rendered" grep -q 'smoke-override-model' "$home/.local/share/bootstrap/scripts/bs-resolve-role"
@@ -174,9 +177,13 @@ for d in "$REPO_DIR"/workflows/skills/*/; do skills+=("$(basename "$d")"); done
 for s in "${skills[@]}"; do
   for f in "$home/.gemini/config/skills/$s/SKILL.md" "$home/.claude/skills/$s/SKILL.md" \
     "$home/.claude/commands/$s.md" "$home/.codex/skills/$s/SKILL.md" \
+    "$home/.pi/agent/skills/$s/SKILL.md" "$home/.pi/agent/prompts/$s.md" \
     "$home/.config/Code/User/prompts/$s.prompt.md"; do
     check "installs ${f#"$home"/}" test -f "$f"
   done
+  # The Pi prompt template must load the skill and pass arguments through.
+  check "pi prompt loads the skill" grep -q 'Load the bs-review skill' "$home/.pi/agent/prompts/bs-review.md"
+  check "pi prompt appends arguments" grep -qF '$ARGUMENTS' "$home/.pi/agent/prompts/bs-review.md"
 done
 for doc in "$REPO_DIR"/workflows/shared/*.md; do
   check "installs shared $(basename "$doc")" test -f "$home/.local/share/bootstrap/$(basename "$doc")"

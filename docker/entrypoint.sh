@@ -30,13 +30,14 @@ mkdir -p "$WORKSPACE_DIR" "$T3_DIR" \
   /home/coder/.claude \
   /home/coder/.gemini \
   /home/coder/.codex \
+  /home/coder/.pi \
   /home/coder/.ssh \
   /home/coder/.npm-global \
   2>/dev/null || true
 
 # Fix permissions if running with sudo/root access
 if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
-  sudo chown -R coder:coder /home/coder/.t3 /home/coder/.claude /home/coder/.gemini /home/coder/.codex /home/coder/.config /home/coder/.ssh 2>/dev/null || true
+  sudo chown -R coder:coder /home/coder/.t3 /home/coder/.claude /home/coder/.gemini /home/coder/.codex /home/coder/.pi /home/coder/.config /home/coder/.ssh 2>/dev/null || true
   chmod 700 /home/coder/.ssh 2>/dev/null || true
 fi
 
@@ -79,10 +80,10 @@ if [ -n "${ENABLED_WORKERS:-}" ]; then
     w=$(echo "$w" | tr '[:upper:]' '[:lower:]' | xargs)
     case "$w" in
       "") ;;
-      all) BINARIES+=(claude agy codex) ;;
+      all) BINARIES+=(claude agy codex pi) ;;
       agy | antigravity) BINARIES+=(agy) ;;
-      claude | codex) BINARIES+=("$w") ;;
-      *) echo "[entrypoint] Warning: unknown worker '$w' in ENABLED_WORKERS (supported: claude, agy, codex, all); skipping" >&2 ;;
+      claude | codex | pi) BINARIES+=("$w") ;;
+      *) echo "[entrypoint] Warning: unknown worker '$w' in ENABLED_WORKERS (supported: claude, agy, codex, pi, all); skipping" >&2 ;;
     esac
   done
   for w in "${BINARIES[@]}"; do

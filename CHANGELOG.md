@@ -8,11 +8,11 @@ Versioning: continuous (rolling `[Unreleased]`, calendar sections `[YYYY-MM]` wh
 ## [Unreleased]
 
 ### Added
-- **Global workflow skills (`./install.sh`)**: Installs `/bs-plan`, `/bs-exec`, and `/bs-loop` for plan-to-PR automation, plus `/bs-task`, `/bs-review`, and `/bs-probe` for local ad-hoc work, across Antigravity, Claude Code, Codex, and Copilot. See [README.md](README.md) for usage.
+- **Global workflow skills (`./install.sh`)**: Installs `/bs-plan`, `/bs-exec`, and `/bs-loop` for plan-to-PR automation, plus `/bs-task`, `/bs-review`, and `/bs-probe` for local ad-hoc work, across Antigravity, Claude Code, Codex, Pi, and Copilot. See [README.md](README.md) for usage.
 - **Cross-model pairing & fix escalation**: Pass `--pairing`, `--implementer`, `--reviewer`, `--implementer-model`, or `--reviewer-model` to pair different providers or models across implementation and review, with high-effort reviews and automatic stronger-model escalation on fix turns. Override or disable default models in your user `models.env` config and re-run `./install.sh`.
 - **Follow-up bug ledger & triage (`/bs-plan follow-ups`)**: Out-of-scope defects and unfixed behavioral nits are recorded with repros instead of getting lost in PR comments or causing scope creep. Run `/bs-plan follow-ups` to re-probe logged bugs, group them by root cause, and schedule, defer, or drop each group.
 - **Project scaffolding (`init.sh`) & rule sync (`./sync.sh`)**: `init.sh --type continuous|versioned` initializes a repository with shared agent rules, pre-commit gates, CI, and a planning workspace. `./sync.sh` (and `./sync.sh --check`) keeps shared rules, hooks, and ignore blocks aligned across sibling repositories while leaving project-specific settings untouched.
-- **Turnkey Docker agent server**: Adds an isolated container combining T3 Code, web-based VS Code, and configurable worker harnesses with bootstrap skills pre-installed. See [README.md](README.md#docker-agent-server-docker) for setup.
+- **Turnkey Docker agent server**: Adds an isolated container combining T3 Code, web-based VS Code, and configurable worker CLIs — Pi among the workers enabled by default, change the set with `ENABLED_WORKERS` in `docker/.env` — with bootstrap skills pre-installed. See [README.md](README.md#docker-agent-server-docker) for setup.
 
 ### Changed
 - **Breaking:** Orchestrated workflows (`/bs-exec`, `/bs-loop`, and T3 Code `/bs-review`) now run through T3 Code child threads instead of native harness subagents, giving every worker explicit model and effort selection. Re-run `./install.sh` and run them inside T3 Code, or use standalone `/bs-review`, `/bs-plan`, `/bs-task`, and `/bs-probe` inline outside T3 Code.

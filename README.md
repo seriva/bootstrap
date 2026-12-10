@@ -1,6 +1,6 @@
 # Agentic Development Bootstrap
 
-A starter kit, workflow engine, and Docker runtime for building software autonomously with coding agents (Claude Code, Antigravity, OpenAI Codex, and Copilot).
+A starter kit, workflow engine, and Docker runtime for building software autonomously with coding agents (Claude Code, Antigravity, OpenAI Codex, Pi, and Copilot).
 
 1. **Project scaffold (`init.sh`)** — Sets up a repository with an agent rulebook (`AGENTS.md`), pre-commit quality gate (`lefthook`), CI, and a `plans/` workspace.
 2. **Global `bs-*` skills (`install.sh`)** — `/bs-plan`, `/bs-exec`, and `/bs-loop` for plan-to-PR automation, plus `/bs-probe`, `/bs-task`, and `/bs-review` for local ad-hoc work.
@@ -179,6 +179,7 @@ plans/                                   plans/
 | **Google Antigravity (`agy`)** | `~/.gemini/config/skills/` | T3 Code (`delegate_task`) worker & orchestrator |
 | **Claude Code (`claude`)** | `~/.claude/skills/` & `~/.claude/commands/` | T3 Code (`delegate_task`) worker & orchestrator |
 | **OpenAI Codex (`codex`)** | `~/.codex/skills/` | T3 Code (`delegate_task`) worker & orchestrator |
+| **Pi (`pi`)** | `~/.pi/agent/skills/` & `~/.pi/agent/prompts/` | Local inline skills (`/bs-plan`, `/bs-task`, `/bs-probe`) |
 | **GitHub Copilot / VS Code (`code`)** | User prompt files (`.prompt.md`) | Local inline skills (`/bs-plan`, `/bs-task`, `/bs-probe`) |
 
 ---
@@ -193,7 +194,7 @@ T3_HOST_PORT=8012                    # Host port for T3 Code (default 8011)
 CODE_SERVER_BIND=0.0.0.0             # Expose on LAN (default 127.0.0.1)
 T3_BIND=0.0.0.0                      # Expose on LAN (default 127.0.0.1)
 T3_BASE_URL=http://my-host.lan:8012  # URL minted in t3-pair links
-ENABLED_WORKERS=claude,codex,agy     # claude, codex, agy, all
+ENABLED_WORKERS=claude,codex,agy,pi  # claude, codex, agy, pi, all
 ```
 
 - **Security:** Binds to `127.0.0.1` by default and refuses to start without `PASSWORD` (or `HASHED_PASSWORD`, unless `CODE_SERVER_AUTH=none`).

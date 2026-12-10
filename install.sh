@@ -36,10 +36,11 @@ detect() {
   return 1
 }
 
-HAS_ANTIGRAVITY=false HAS_CLAUDE=false HAS_CODEX=false HAS_COPILOT=false
+HAS_ANTIGRAVITY=false HAS_CLAUDE=false HAS_CODEX=false HAS_COPILOT=false HAS_PI=false
 detect "Antigravity" agy "$HOME/.gemini" && HAS_ANTIGRAVITY=true
 detect "Claude Code" claude "$HOME/.claude" && HAS_CLAUDE=true
 detect "OpenAI Codex" codex "$HOME/.codex" && HAS_CODEX=true
+detect "Pi" pi "$HOME/.pi" && HAS_PI=true
 detect "VS Code / GitHub Copilot" code "$HOME/.config/Code" "$HOME/.vscode-server" "$HOME/.vscode-server-insiders" "$HOME/.config/github-copilot" && HAS_COPILOT=true
 
 echo "---------------------------------------------"
@@ -49,6 +50,8 @@ AGY_SKILLS_DIR="$HOME/.gemini/config/skills"
 CLAUDE_SKILLS_DIR="$HOME/.claude/skills"
 CLAUDE_COMMANDS_DIR="$HOME/.claude/commands"
 CODEX_SKILLS_DIR="$HOME/.codex/skills"
+PI_SKILLS_DIR="$HOME/.pi/agent/skills"
+PI_PROMPTS_DIR="$HOME/.pi/agent/prompts"
 COPILOT_PROMPT_DIRS=(
   "$HOME/.config/Code/User/prompts"
   "$HOME/.config/github-copilot/prompts"
@@ -61,6 +64,7 @@ SKILL_DIR_HOSTS=(
   "$HAS_ANTIGRAVITY|Antigravity|$AGY_SKILLS_DIR"
   "$HAS_CLAUDE|Claude Code|$CLAUDE_SKILLS_DIR"
   "$HAS_CODEX|Codex|$CODEX_SKILLS_DIR"
+  "$HAS_PI|Pi|$PI_SKILLS_DIR"
 )
 
 # Skills reference sibling installed skills via {{<SKILL_UPPER>_SKILL}} placeholders
@@ -231,6 +235,15 @@ Execute the $skill_name workflow for the following input:
 \$ARGUMENTS
 EOF
       echo "  -> [$label] Installed skill ($host_dir/$skill_name) and command (/$skill_name)"
+    elif [ "$label" = "Pi" ]; then
+      # Prompt template wrapper: exposes /<skill> like Claude's command does;
+      # the template tells the model to load the installed skill and appends the arguments.
+      mkdir -p "$PI_PROMPTS_DIR"
+      {
+        printf -- '---\ndescription: "%s"\n---\n' "$skill_desc_yaml"
+        printf 'Load the %s skill and execute its workflow for the following input:\n\n$ARGUMENTS\n' "$skill_name"
+      } > "$PI_PROMPTS_DIR/$skill_name.md"
+      echo "  -> [$label] Installed skill ($host_dir/$skill_name) and prompt (/$skill_name)"
     else
       echo "  -> [$label] Installed to $host_dir/$skill_name"
     fi
@@ -259,6 +272,9 @@ for entry in "${SKILL_DIR_HOSTS[@]}"; do
 done
 if [ "$HAS_CLAUDE" = true ]; then
   prune_stale "$CLAUDE_COMMANDS_DIR" ".md"
+fi
+if [ "$HAS_PI" = true ]; then
+  prune_stale "$PI_PROMPTS_DIR" ".md"
 fi
 if [ "$HAS_COPILOT" = true ]; then
   for pdir in "${COPILOT_PROMPT_DIRS[@]}"; do

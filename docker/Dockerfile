@@ -72,12 +72,13 @@ RUN mkdir -p /home/coder/.npm-global \
     /home/coder/.claude \
     /home/coder/.gemini \
     /home/coder/.codex \
+    /home/coder/.pi \
     /home/coder/.ssh \
     /home/coder/workspace
 
-# Build-time worker harnesses to pre-install (comma-separated: claude,codex,agy).
+# Build-time worker harnesses to pre-install (comma-separated: claude,codex,agy,pi).
 # harness-install links the bootstrap skills itself; with no workers, link them directly.
-ARG ENABLED_WORKERS="claude,codex,agy"
+ARG ENABLED_WORKERS="claude,codex,agy,pi"
 RUN if [ -n "${ENABLED_WORKERS}" ]; then \
       /usr/local/bin/harness-install "${ENABLED_WORKERS}"; \
     else \
