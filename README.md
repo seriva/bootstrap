@@ -134,11 +134,11 @@ Pair different model families across implementation and review so the reviewer d
 /bs-exec --auto --pairing plans/v1.8.0/portable-go-plan.md
 ```
 
-- **Routing:** `--pairing` keeps your current tool as implementer and picks the first other available provider (`claude`, `agy`, then `codex`) as reviewer. Orchestrated workflows (`/bs-exec`, `/bs-loop`, `/bs-review`) require **T3 Code (`delegate_task`)**; outside T3 Code, use `/bs-plan`, `/bs-task`, and `/bs-probe`.
-- **Defaults & Fix Escalation:** Paired defaults (`claude-sonnet-5-5`, `gemini-4-hydrogen`, `gpt-6.1-terra`) and automatic fix-turn escalation models (`claude-opus-5-5`, `gemini-4-neon`, `gpt-6.2-sol`) live in `workflows/shared/models.env`. Override or disable any model locally in `${XDG_CONFIG_HOME:-~/.config}/bootstrap/models.env` and re-run `./install.sh`:
+- **Routing:** `--pairing` keeps your current tool as implementer and picks the first other available provider (`claude`, `agy`, `codex`, then `pi`) as reviewer. Orchestrated workflows (`/bs-exec`, `/bs-loop`, `/bs-review`) require **T3 Code (`delegate_task`)**; outside T3 Code, use `/bs-plan`, `/bs-task`, and `/bs-probe`.
+- **Defaults & Fix Escalation:** Paired defaults (`claude-sonnet-5-5`, `gemini-4-hydrogen`, `gpt-6.1-terra`, `strata/qwen4-35b-a3b-gsq-rco-iq3_xxs` for Pi) and automatic fix-turn escalation models (`claude-opus-5-5`, `gemini-4-neon`, `gpt-6.2-sol`) live in `workflows/shared/models.env`. Override or disable any model locally in `${XDG_CONFIG_HOME:-~/.config}/bootstrap/models.env` and re-run `./install.sh`:
   ```sh
-  BS_MODEL_AGY="<model-id>"     # also BS_MODEL_CLAUDE, BS_MODEL_CODEX
-  BS_FIX_MODEL_CLAUDE=""        # empty disables fix escalation (also _AGY, _CODEX)
+  BS_MODEL_AGY="<model-id>"     # also BS_MODEL_CLAUDE, BS_MODEL_CODEX, BS_MODEL_PI
+  BS_FIX_MODEL_CLAUDE=""        # empty disables fix escalation (also _AGY, _CODEX, _PI)
   ```
 - **No silent swaps:** Unavailable requested models stop and report instead of falling back quietly (only automatic fix escalation falls back to the normal model with a note in chat).
 

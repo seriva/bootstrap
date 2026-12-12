@@ -78,9 +78,11 @@ SHARED_SED_ARGS=(
   -e "s|{{BS_MODEL_CLAUDE}}|$(sed_escape "$BS_MODEL_CLAUDE")|g"
   -e "s|{{BS_MODEL_AGY}}|$(sed_escape "$BS_MODEL_AGY")|g"
   -e "s|{{BS_MODEL_CODEX}}|$(sed_escape "$BS_MODEL_CODEX")|g"
+  -e "s|{{BS_MODEL_PI}}|$(sed_escape "$BS_MODEL_PI")|g"
   -e "s|{{BS_FIX_MODEL_CLAUDE}}|$(sed_escape "${BS_FIX_MODEL_CLAUDE:-none}")|g"
   -e "s|{{BS_FIX_MODEL_AGY}}|$(sed_escape "${BS_FIX_MODEL_AGY:-none}")|g"
   -e "s|{{BS_FIX_MODEL_CODEX}}|$(sed_escape "${BS_FIX_MODEL_CODEX:-none}")|g"
+  -e "s|{{BS_FIX_MODEL_PI}}|$(sed_escape "${BS_FIX_MODEL_PI:-none}")|g"
 )
 # Track placeholder keys to catch collisions (e.g., bs-foo next to bs-foo.py, or a script
 # colliding with a shared doc like BS_DISPATCH).
@@ -137,8 +139,8 @@ for installed_path in "$BOOTSTRAP_SHARE_DIR"/scripts/* "$BOOTSTRAP_SHARE_DIR"/*.
   fi
 done
 echo "Installed shared docs and helper scripts to $BOOTSTRAP_SHARE_DIR"
-echo "  Models: claude=$BS_MODEL_CLAUDE, agy=$BS_MODEL_AGY, codex=$BS_MODEL_CODEX"
-echo "  Fix models: claude=${BS_FIX_MODEL_CLAUDE:-none}, agy=${BS_FIX_MODEL_AGY:-none}, codex=${BS_FIX_MODEL_CODEX:-none}"
+echo "  Models: claude=$BS_MODEL_CLAUDE, agy=$BS_MODEL_AGY, codex=$BS_MODEL_CODEX, pi=$BS_MODEL_PI"
+echo "  Fix models: claude=${BS_FIX_MODEL_CLAUDE:-none}, agy=${BS_FIX_MODEL_AGY:-none}, codex=${BS_FIX_MODEL_CODEX:-none}, pi=${BS_FIX_MODEL_PI:-none}"
 
 # Skill names and their placeholder keys, computed once (only the path pattern varies per render).
 SKILL_NAMES=()

@@ -8,12 +8,12 @@ set -euo pipefail
 usage() {
   cat >&2 <<'EOF'
 Usage: bs-resolve-role --host <provider> --role <role> [options]
-  --host <provider>          Host provider: claude, agy, codex, or host
+  --host <provider>          Host provider: claude, agy, codex, pi, or host
   --host-model <model>       Active session model (optional; reused for same-provider roles and skips redundant fix escalation)
   --role <role>              implementer | phase-implementer | fixer | reviewer
   --pairing                  Enable cross-provider pairing (reviewer != implementer)
-  --implementer <provider>   Explicit implementer provider (claude|agy|codex|host)
-  --reviewer <provider>      Explicit reviewer provider (claude|agy|codex|host)
+  --implementer <provider>   Explicit implementer provider (claude|agy|codex|pi|host)
+  --reviewer <provider>      Explicit reviewer provider (claude|agy|codex|pi|host)
   --implementer-model <m>    Explicit model flag for implementer / phase-implementer / fixer
   --reviewer-model <m>       Explicit model flag for reviewer
   --has-delegate             Orchestrator delegate_task is available
@@ -39,9 +39,11 @@ die() {
 _m_claude="{{BS_MODEL_CLAUDE}}"
 _m_agy="{{BS_MODEL_AGY}}"
 _m_codex="{{BS_MODEL_CODEX}}"
+_m_pi="{{BS_MODEL_PI}}"
 _f_claude="{{BS_FIX_MODEL_CLAUDE}}"
 _f_agy="{{BS_FIX_MODEL_AGY}}"
 _f_codex="{{BS_FIX_MODEL_CODEX}}"
+_f_pi="{{BS_FIX_MODEL_PI}}"
 case "$_m_claude" in
   '{{'*)
     _models_file="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/models.env"
@@ -50,23 +52,27 @@ case "$_m_claude" in
     _m_claude="$BS_MODEL_CLAUDE"
     _m_agy="$BS_MODEL_AGY"
     _m_codex="$BS_MODEL_CODEX"
+    _m_pi="$BS_MODEL_PI"
     _f_claude="${BS_FIX_MODEL_CLAUDE:-none}"
     _f_agy="${BS_FIX_MODEL_AGY:-none}"
     _f_codex="${BS_FIX_MODEL_CODEX:-none}"
+    _f_pi="${BS_FIX_MODEL_PI:-none}"
     ;;
 esac
 if [ -n "${BS_MODELS_ENV:-}" ]; then
   [ -f "$BS_MODELS_ENV" ] || die 2 "BS_MODELS_ENV not found: $BS_MODELS_ENV" "fix BS_MODELS_ENV path and retry"
-  BS_MODEL_CLAUDE="$_m_claude" BS_MODEL_AGY="$_m_agy" BS_MODEL_CODEX="$_m_codex"
-  BS_FIX_MODEL_CLAUDE="$_f_claude" BS_FIX_MODEL_AGY="$_f_agy" BS_FIX_MODEL_CODEX="$_f_codex"
+  BS_MODEL_CLAUDE="$_m_claude" BS_MODEL_AGY="$_m_agy" BS_MODEL_CODEX="$_m_codex" BS_MODEL_PI="$_m_pi"
+  BS_FIX_MODEL_CLAUDE="$_f_claude" BS_FIX_MODEL_AGY="$_f_agy" BS_FIX_MODEL_CODEX="$_f_codex" BS_FIX_MODEL_PI="$_f_pi"
   # shellcheck disable=SC1090
   source "$BS_MODELS_ENV"
   _m_claude="$BS_MODEL_CLAUDE"
   _m_agy="$BS_MODEL_AGY"
   _m_codex="$BS_MODEL_CODEX"
+  _m_pi="$BS_MODEL_PI"
   _f_claude="${BS_FIX_MODEL_CLAUDE:-none}"
   _f_agy="${BS_FIX_MODEL_AGY:-none}"
   _f_codex="${BS_FIX_MODEL_CODEX:-none}"
+  _f_pi="${BS_FIX_MODEL_PI:-none}"
 fi
 
 host="" host_model="" role="" pairing=false
@@ -91,7 +97,7 @@ while [ $# -gt 0 ]; do
 done
 
 valid_provider() {
-  case "$1" in claude | agy | codex | host) return 0 ;; *) return 1 ;; esac
+  case "$1" in claude | agy | codex | pi | host) return 0 ;; *) return 1 ;; esac
 }
 
 [ -n "$host" ] && valid_provider "$host" || usage
@@ -107,7 +113,7 @@ delegate_reaches() {
   local p="$1" item
   [ "$has_delegate" = true ] || return 1
   if [ -z "$reachable_csv" ]; then
-    case "$p" in claude | agy | codex) return 0 ;; *) return 1 ;; esac
+    case "$p" in claude | agy | codex | pi) return 0 ;; *) return 1 ;; esac
   fi
   IFS=',' read -ra _items <<< "$reachable_csv"
   for item in "${_items[@]}"; do
@@ -127,6 +133,7 @@ default_model_of() {
     claude) printf '%s' "$_m_claude" ;;
     agy) printf '%s' "$_m_agy" ;;
     codex) printf '%s' "$_m_codex" ;;
+    pi) printf '%s' "$_m_pi" ;;
     *) printf '%s' "none" ;;
   esac
 }
@@ -136,6 +143,7 @@ fix_model_of() {
     claude) printf '%s' "$_f_claude" ;;
     agy) printf '%s' "$_f_agy" ;;
     codex) printf '%s' "$_f_codex" ;;
+    pi) printf '%s' "$_f_pi" ;;
     *) printf '%s' "none" ;;
   esac
 }
@@ -166,7 +174,7 @@ if [ -n "$rev_flag" ]; then
   reviewer="$(resolve_provider_alias "$rev_flag")"
 elif [ "$pairing" = true ] || [ -n "$imp_flag" ]; then
   reviewer=""
-  for cand in claude agy codex; do
+  for cand in claude agy codex pi; do
     [ "$cand" != "$implementer" ] || continue
     if delegate_reaches "$cand"; then
       reviewer="$cand"; break

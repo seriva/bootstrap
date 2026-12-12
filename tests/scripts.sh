@@ -1485,6 +1485,40 @@ resolve_role --host claude --role reviewer --pairing --reachable "claudeAgent,op
 expect_code "reachable alias openai pairs to codex: exit 0" 0
 expect_eq "reachable alias openai: provider codex" "$(rfield PROVIDER)" "codex"
 
+# Pi as a first-class host provider
+resolve_role --host pi --host-model strata/qwen4-35b-a3b-gsq-rco-iq3_xxs --role implementer --reachable pi
+expect_code "pi host implementer via delegate: exit 0" 0
+expect_eq "pi host implementer: provider pi" "$(rfield PROVIDER)" "pi"
+expect_eq "pi host implementer: delegate_task" "$(rfield VIA)" "delegate_task"
+expect_eq "pi host implementer: reuses host model" "$(rfield MODEL)" "strata/qwen4-35b-a3b-gsq-rco-iq3_xxs"
+expect_eq "pi host implementer: medium effort" "$(rfield EFFORT)" "medium"
+expect_eq "pi host implementer: stop on unavailable" "$(rfield ON_UNAVAILABLE)" "stop"
+expect_eq "pi host implementer: no note" "$(rfield NOTE)" "none"
+
+resolve_role --host pi --role phase-implementer --reachable pi
+expect_code "pi phase-implementer without host-model: exit 0" 0
+expect_eq "pi phase-implementer: falls back to default pi model" "$(rfield MODEL)" "strata/qwen4-35b-a3b-gsq-rco-iq3_xxs"
+
+resolve_role --host pi --host-model strata/qwen4-35b-a3b-gsq-rco-iq3_xxs --role fixer --reachable pi
+expect_code "pi fixer without fix model: exit 0" 0
+expect_eq "pi fixer: keeps normal model (no pi fix escalation configured)" "$(rfield MODEL)" "strata/qwen4-35b-a3b-gsq-rco-iq3_xxs"
+expect_eq "pi fixer: high effort" "$(rfield EFFORT)" "high"
+expect_eq "pi fixer: stop on unavailable" "$(rfield ON_UNAVAILABLE)" "stop"
+expect_eq "pi fixer: no note" "$(rfield NOTE)" "none"
+
+resolve_role --host claude --role reviewer --pairing --reachable claude,pi
+expect_code "claude pairing with pi reachable: exit 0" 0
+expect_eq "claude pairing with pi reachable: picks pi" "$(rfield PROVIDER)" "pi"
+expect_eq "claude pairing with pi reachable: default pi model" "$(rfield MODEL)" "strata/qwen4-35b-a3b-gsq-rco-iq3_xxs"
+
+resolve_role --host pi --role reviewer --pairing --reachable pi,claude
+expect_code "pi pairing reviewer: exit 0" 0
+expect_eq "pi pairing reviewer: picks claude" "$(rfield PROVIDER)" "claude"
+
+resolve_role --host pi --role reviewer --reviewer pi --reachable claude
+expect_code "explicit unreachable pi reviewer: exit 3" 3
+expect_next "explicit unreachable pi reviewer: next stops" "unavailable via delegate_task"
+
 echo "== bs-gate-run"
 g_repo="$(new_repo)"
 g_tmp="$SANDBOX/gate-tmp"

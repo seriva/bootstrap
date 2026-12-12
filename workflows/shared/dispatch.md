@@ -30,8 +30,8 @@ Orchestrated workflows (`/bs-exec`, `/bs-loop`, `/bs-review`) dispatch every wor
 - **What you may add to a prompt**: risks to probe, and questions for a review. Never conclusions, a suspected verdict, or how the code was implemented.
 
 ### Providers, Models & Routing
-Providers: `claude`, `agy`, `codex`, or `host` (= `HOST_PROVIDER`).
-- **`HOST_PROVIDER`**: the provider of the orchestrating T3 Code thread (`agy`, `claude`, `codex`, else `host`). Unsure → ask.
+Providers: `claude`, `agy`, `codex`, `pi`, or `host` (= `HOST_PROVIDER`).
+- **`HOST_PROVIDER`**: the provider of the orchestrating T3 Code thread (`agy`, `claude`, `codex`, `pi`, else `host`). Unsure → ask.
 - **Orchestrator reachability**: call `orchestrator_capabilities` once per run and collect all available providers (`--reachable <csv>`, including `HOST_PROVIDER` when listed). No `delegate_task` → omit `--reachable` (`bs-resolve-role` reports `PENDING_REVIEW` for orchestrated reviews and stops for `/bs-loop`/`/bs-exec`; standalone `/bs-review` runs inline).
 - **Resolve every role separately via `"{{BS_RESOLVE_ROLE}}"`** (never reuse one role's output for another — e.g. `--role fixer` sets `high` effort and fix escalation — and never evaluate routing rules by hand):
   ```bash
