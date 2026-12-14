@@ -5,10 +5,8 @@ description: "End-to-end autonomous development loop: implementation, quality ga
 
 # Autonomous Development Loop (bs-loop)
 
-Invoking `/bs-loop` authorizes discovering target repos, branching, committing, running tests, and managing GitHub PRs. It runs inside **T3 Code (`delegate_task`)** and orchestrates `/bs-review` (`{{BS_REVIEW_SKILL}}`) plus the role briefs its workers follow: `Implementer` (`{{BS_ROLE_IMPLEMENTER}}`), `Defect Fixer` (`{{BS_ROLE_DEFECT_FIXER}}`), and `Code Reviewer (Pass 2)` (`{{BS_ROLE_VERIFIER}}`).
-- Core conventions live in `{{BS_CONVENTIONS_CORE}}`; writer commit/gate rules live in `{{BS_CONVENTIONS_WRITER}}`.
-- Orchestrator dispatch, states, and CI rules live in `{{BS_DISPATCH}}`.
-- On-demand recovery and fast-path procedures live in `{{BS_RECOVERY}}` (read only when triggered).
+Invoking `/bs-loop` authorizes discovering target repos, branching, committing, running tests, and managing PRs. Runs in **T3 Code (`delegate_task`)**, orchestrating `/bs-review` (`{{BS_REVIEW_SKILL}}`) and role briefs: `Implementer` (`{{BS_ROLE_IMPLEMENTER}}`), `Defect Fixer` (`{{BS_ROLE_DEFECT_FIXER}}`), `Code Reviewer (Pass 2)` (`{{BS_ROLE_VERIFIER}}`).
+- Core: `{{BS_CONVENTIONS_CORE}}`; writer: `{{BS_CONVENTIONS_WRITER}}`; dispatch/states/CI: `{{BS_DISPATCH}}`; recovery (read only when triggered): `{{BS_RECOVERY}}`.
 
 ## Must not break
 1. **Never review your own diff.** Every review pass is a fresh T3 Code worker (`delegate_task`); none reachable → `PENDING_REVIEW`.
@@ -104,7 +102,7 @@ Review `$WORKING_BRANCH` against `origin/$BASE_BRANCH`. Always diff against the 
      - confirmed `### Side Sightings` that were neither fixed nor refuted.
    - If the file changed: `git add -- plans/follow-ups.md`, **Safe commit** (conventions-writer) `"docs(<scope>): record review follow-ups"` on `$WORKING_BRANCH` (`--` `plans/follow-ups.md`), and `git push`.
 2. **Update PR Body**:
-   - With the host's file-write tool, write a report to a new temp file outside the repo (never a fixed name; runs can overlap). Using `PASSES`, `FIX_SHAS`, `KEPT_GATE`, and `DEFERRED` from `"{{BS_REVIEW_STATE}}" get "$WORKING_BRANCH"`, the report holds:
+   - Write a report to a unique temp file outside the repo (runs can overlap). Using `PASSES`, `FIX_SHAS`, `KEPT_GATE`, and `DEFERRED` from `"{{BS_REVIEW_STATE}}" get "$WORKING_BRANCH"`, include:
      - **Findings**: `High`/`Medium`/`Low`/`Out of Scope`, any `### Unresolved`, `### Missed`, and `### Unconfirmed`, the fix commit hash(es) or `None required`, `Gate changes kept: <file: what it stops checking>` or `None`, `Deferred: <item>` or `None`, and `Follow-ups: <N> recorded in plans/follow-ups.md` or `None`;
      - a collapsed `<details>` block containing `### Verification Probes Run`.
    - Run `"{{BS_REVIEW_STATE}}" set "$WORKING_BRANCH" <PASSED | BLOCKED_BY_DEFECTS> "<passes run>" <report.md>` (using `PASSES` from `get` as `<passes run>`).

@@ -1,6 +1,6 @@
 # Bootstrap Orchestrator Dispatch, States & CI Conventions
 
-Orchestrator-only rules for `/bs-exec`, `/bs-loop`, and `/bs-review` (plus **Plan** state for `/bs-plan`). Core worker conventions live in `{{BS_CONVENTIONS_CORE}}`; writer rules live in `{{BS_CONVENTIONS_WRITER}}`; rare recovery and fast-path branches live in `{{BS_RECOVERY}}`.
+Orchestrator rules for `/bs-exec`, `/bs-loop`, and `/bs-review` (plus **Plan** state for `/bs-plan`). Core conventions: `{{BS_CONVENTIONS_CORE}}`; writer rules: `{{BS_CONVENTIONS_WRITER}}`; recovery/fast-paths: `{{BS_RECOVERY}}`.
 
 ## States
 ### Plan
@@ -32,7 +32,7 @@ Orchestrated workflows (`/bs-exec`, `/bs-loop`, `/bs-review`) dispatch every wor
 ### Providers, Models & Routing
 Providers: `claude`, `agy`, `codex`, `pi`, or `host` (= `HOST_PROVIDER`).
 - **`HOST_PROVIDER`**: the provider of the orchestrating T3 Code thread (`agy`, `claude`, `codex`, `pi`, else `host`). Unsure → ask.
-- **Orchestrator reachability**: call `orchestrator_capabilities` once per run and collect all available providers (`--reachable <csv>`, including `HOST_PROVIDER` when listed). No `delegate_task` → omit `--reachable` (`bs-resolve-role` reports `PENDING_REVIEW` for orchestrated reviews and stops for `/bs-loop`/`/bs-exec`; standalone `/bs-review` runs inline).
+- **Orchestrator reachability**: call `orchestrator_capabilities` once per run and pass all available providers as `--reachable <csv>` (including `HOST_PROVIDER` when listed). No `delegate_task` → omit `--reachable` (`bs-resolve-role` reports `PENDING_REVIEW` for orchestrated reviews, stops `/bs-loop`/`/bs-exec`; standalone `/bs-review` runs inline).
 - **Resolve every role separately via `"{{BS_RESOLVE_ROLE}}"`** (never reuse one role's output for another — e.g. `--role fixer` sets `high` effort and fix escalation — and never evaluate routing rules by hand):
   ```bash
   "{{BS_RESOLVE_ROLE}}" --host "$HOST_PROVIDER" --host-model "<session-model>" \
@@ -41,7 +41,7 @@ Providers: `claude`, `agy`, `codex`, `pi`, or `host` (= `HOST_PROVIDER`).
     [--implementer-model <m>] [--reviewer-model <m>] \
     [--reachable "<csv>"]
   ```
-  - **Forward optional role/model flags (`--pairing`, `--implementer`, `--reviewer`, `--implementer-model`, `--reviewer-model`) ONLY when the user explicitly passed them.** Never add `--pairing` or pick another provider on your own: dispatching `Code Reviewer` as a fresh `delegate_task` child thread on `HOST_PROVIDER` already satisfies `NO SELF-REVIEW`.
+  - **Forward role/model flags (`--pairing`, `--implementer`, `--reviewer`, `--implementer-model`, `--reviewer-model`) ONLY if the user passed them.** Never add `--pairing` or pick another provider yourself: a fresh `delegate_task` child thread on `HOST_PROVIDER` already satisfies `NO SELF-REVIEW`.
   - Prints `PROVIDER`, `VIA`, `MODEL`, `EFFORT`, `ON_UNAVAILABLE`, `NOTE`.
   - `NOTE` is not `none` → say it in chat.
 - **Execute per `VIA`**:
@@ -49,12 +49,12 @@ Providers: `claude`, `agy`, `codex`, `pi`, or `host` (= `HOST_PROVIDER`).
     - provider `PROVIDER`, model `MODEL`, and reasoning/effort `EFFORT` when supported;
     - in the parent checkout: `isolation="shared"`, never `isolation="worktree"`;
     - `mode="wait"`; never reuse an earlier round's thread.
-    - `mode="wait"` returning on its own timeout (T3 Code: ~45 s) while the child keeps running is normal: wait for its completion notification. Never re-dispatch, poll, or pass a delegate id to `t3_background_wait`.
+    - `mode="wait"` timing out (~45 s) while the child runs is normal: wait for its completion notification. Never re-dispatch, poll, or pass a delegate id to `t3_background_wait`.
   - `pending-review`: report `PENDING_REVIEW` (**Review** (bs-loop)).
 - **Rejected or unavailable model/provider**: never substitute silently; follow `ON_UNAVAILABLE`:
-  - `fallback:delegate_task:<model>` (automatic fix escalation only): say so in chat and dispatch via `delegate_task` with `<model>`.
-  - `stop`: say so in chat and stop and report.
-  - `pending-review`: say so in chat and report `PENDING_REVIEW`.
+  - `fallback:delegate_task:<model>` (fix escalation only): note in chat, dispatch via `delegate_task` with `<model>`.
+  - `stop`: note in chat, stop and report.
+  - `pending-review`: note in chat, report `PENDING_REVIEW`.
 
 ### Verify
 1. **Notify**: before dispatching, print `> 🤖 **Dispatching <Role>** to <provider> (<model>). Waiting for completion...` and note the time (`date +%s`). For writers (`Implementer`, `Defect Fixer`), also note `PRE_WORK_SHA="$(git rev-parse HEAD)"`.
@@ -73,7 +73,7 @@ Providers: `claude`, `agy`, `codex`, `pi`, or `host` (= `HOST_PROVIDER`).
    - Gate per `GATE` (**Gate runs** (conventions-writer)):
      - `lint-only` → run only the **Lint** command.
      - `lint-and-tests` → run the **Lint** command and the `Test:` files of the phase's tasks (`Defect Fixer`: the test files in `FILES`).
-     - `full-gate` → report `REASON` in chat and any run summary (e.g. `sha-mismatch`, `missing-gate-line`, `non-zero-or-incomplete`, `unconfirmed`) so it is clear why the full gate re-ran, then run the **Full gate** yourself.
+     - `full-gate` → report `REASON` in chat and run summaries (e.g. `sha-mismatch`, `missing-gate-line`, `non-zero-or-incomplete`, `unconfirmed`), then run the **Full gate** yourself.
    - Never skip or mask the gate's exit code. You cannot run a command either (e.g. no browsers) → stop and report it; never merge or mark a PR ready on a partial gate.
 4. **Check reviews**:
    - Check the tree: HEAD must still be `$WORKING_BRANCH`, `git status --porcelain` clean, and `.probes/` absent (`[ ! -e .probes ]`, since `git status` excludes it; standalone `/bs-review` uses `bs-tree-state` hash instead).
@@ -82,7 +82,7 @@ Providers: `claude`, `agy`, `codex`, `pi`, or `host` (= `HOST_PROVIDER`).
 6. **On a mismatch or a red gate**:
    - Implementation → stop and report.
    - Review → re-dispatch once, then `PENDING_REVIEW`.
-7. **Interrupted worker**: a delegated implementer or `Defect Fixer` thread stopped before its final reply (rate limit, timeout, or API error) leaving uncommitted changes:
+7. **Interrupted worker**: a delegated writer stopped before its final reply (rate limit, timeout, API error) leaving uncommitted changes:
    - Never edit, stage, stash, discard, or commit its uncommitted work yourself.
    - Record `git log --oneline "origin/$BASE_BRANCH"..HEAD` and `git status --porcelain`, report the state (and child thread) to the user, and stop.
 8. **Implementer stopped for a user decision** (e.g. a plan's "stop and report" condition): ask the user, even with `--auto`. To apply their answer:
@@ -95,6 +95,6 @@ Every PR waits, phase PRs included.
 - `/bs-loop` PRs: `bs-review-state ci` runs this wait and applies the mapping below itself (**CI Gate** (bs-loop)).
 - The final plan PR (**Finalize Plan** (bs-exec)): run `"{{BS_PR_CI}}" "<branch>"` yourself; it prints:
   - `pass` or `none-configured`: not a failure.
-  - `skipped`: every check was skipped, so CI did not test this PR. The review gate keeps its result with `CI: skipped`; tell the user a workflow `if:` excludes the branch, and never say CI passed.
+  - `skipped`: every check skipped (CI did not test this PR). Keep the review gate result with `CI: skipped`; tell the user a workflow `if:` excludes the branch, never say CI passed.
   - `fail <check>,…` or `conflict` → `BLOCKED_BY_CI` with those checks, or with `merge conflict with <base>`.
   - Exit 3 (gh still failing after its own retries, e.g. no PR) → `BLOCKED_BY_CI` with its error; never retry it yourself.

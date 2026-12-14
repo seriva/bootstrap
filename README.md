@@ -179,7 +179,7 @@ plans/                                   plans/
 | **Google Antigravity (`agy`)** | `~/.gemini/config/skills/` | T3 Code (`delegate_task`) worker & orchestrator |
 | **Claude Code (`claude`)** | `~/.claude/skills/` & `~/.claude/commands/` | T3 Code (`delegate_task`) worker & orchestrator |
 | **OpenAI Codex (`codex`)** | `~/.codex/skills/` | T3 Code (`delegate_task`) worker & orchestrator |
-| **Pi (`pi`)** | `~/.pi/agent/skills/` & `~/.pi/agent/prompts/` | Local inline skills (`/bs-plan`, `/bs-task`, `/bs-probe`) |
+| **Pi (`pi`)** | `~/.pi/agent/skills/` & `~/.pi/agent/prompts/` | T3 Code (`delegate_task`) worker & orchestrator |
 | **GitHub Copilot / VS Code (`code`)** | User prompt files (`.prompt.md`) | Local inline skills (`/bs-plan`, `/bs-task`, `/bs-probe`) |
 
 ---
