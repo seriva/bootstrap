@@ -266,10 +266,10 @@ check "dispatch Verify uses bs verify commits" \
   grep -qF "$home/.local/share/bootstrap/cli/bs\" verify commits" "$home/.local/share/bootstrap/dispatch.md"
 check "conventions-core explains a branch held by another worktree" \
   grep -qF 'already used by worktree at' "$home/.local/share/bootstrap/conventions-core.md"
-for pair in "dispatch.md:plan state" "flows/exec/workflow.json:plan branch" \
-  "dispatch.md:review state" "flows/loop/rules.md:review check" "flows/exec/workflow.json:next --workflow exec" \
+for pair in "skills/bs-plan/SKILL.md:plan state" "flows/exec/workflow.json:plan branch" \
+  "flows/loop/workflow.json:review state" "flows/loop/rules.md:review check" "flows/exec/workflow.json:next --workflow exec" \
   "skills/bs-review/SKILL.md:diff target" "skills/bs-review/SKILL.md:next --workflow review" "flows/review/rules.md:diff cleanup" \
-  "flows/local-loop/workflow.json:verify commits" "dispatch.md:pr ci" "dispatch.md:role resolve" \
+  "flows/local-loop/workflow.json:verify commits" "flows/exec/rules.md:pr ci" "dispatch.md:role resolve" \
   "dispatch.md:verify commits" "skills/bs-probe/SKILL.md:worktree" "roles/role-reviewer.md:worktree" \
   "roles/role-verifier.md:worktree" "roles/role-defect-fixer.md:worktree" "conventions-core.md:worktree" \
   "conventions-writer.md:worktree" "conventions-writer.md:gate run" "conventions-writer.md:commit" \

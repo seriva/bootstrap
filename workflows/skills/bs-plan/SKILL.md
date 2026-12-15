@@ -6,7 +6,7 @@ description: Conducts an empirical codebase audit with probe verification, defin
 # Autonomous Design Plan Generator (bs-plan)
 
 Invoking `/bs-plan` authorizes inspecting code, running non-destructive probes and tests, writing a plan under `plans/`, and linking it in `plans/roadmap.md`.
-- Core conventions live in `{{BS_CONVENTIONS_CORE}}`; plan states (`"{{BS_CLI}}" plan state`) live in **States** (dispatch) (`{{BS_DISPATCH}}`).
+- Core conventions live in `{{BS_CONVENTIONS_CORE}}`. `"{{BS_CLI}}" plan state <plan>` prints `open <N> <checked>/<total>`, `finishing <total>/<total>`, or `closed` (never append phases to a `closed` plan).
 
 ## Must not break
 1. **Probe before claiming.** Every gap, baseline, and code claim in a plan is backed by a recorded probe or a read of the code.
@@ -110,7 +110,7 @@ Audits and tightens an existing plan against `$TARGET_REPO`.
 Run by the user to turn open entries in `plans/follow-ups.md` (**Follow-ups** (conventions-core)) into planned work.
 - **The user decides** what gets scheduled. Never schedule, defer, or drop an entry without their answer (**Blockers** (AGENTS.md)).
 - **Which entries**:
-  - With `<plan-path>` (must not be `closed`, **States** (dispatch)): entries whose provenance names its `<plan-slug>`, plus open entries its Scope Rule covers.
+  - With `<plan-path>` (must not be `closed` per `plan state`): entries whose provenance names its `<plan-slug>`, plus open entries its Scope Rule covers.
   - Without: every open entry.
   - Deferred entries: only if the user asks.
 

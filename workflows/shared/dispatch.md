@@ -1,44 +1,18 @@
-# Bootstrap Orchestrator Dispatch, States & CI Conventions
+# Bootstrap Orchestrator Dispatch & Verify Conventions
 
-Orchestrator rules for `/bs-run exec`, `/bs-run loop`, and `/bs-review` (plus **Plan** state for `/bs-plan`). Core conventions: `{{BS_CONVENTIONS_CORE}}`; writer rules: `{{BS_CONVENTIONS_WRITER}}`.
-
-## States
-Use `"{{BS_CLI}}" next --workflow <exec|loop|review>` to resolve live git/plan/PR state and the exact next action (`--json` for structured output; `"{{BS_CLI}}" schema --workflow <name>` shows the full state graph).
-
-### Plan
-Run `"{{BS_CLI}}" plan state <plan-file>` on the plan branch. It prints one of:
-- `open <N> <checked>/<total>`: Phase N is next.
-- `finishing <total>/<total>`: all tasks checked; only then run `finalize_plan` (`exec` schema).
-- `closed`: `Completed` or archived; never append phases.
-
-`"{{BS_CLI}}" plan state active` lists the open and finishing plans.
-
-### Review run
-`"{{BS_CLI}}" review state <branch>` prints `<state> <base-branch>`, or `none` (no PR).
-- **In review**: `in-review` or `fix-used` (draft still showing the review placeholder; `fix-used` once the one Fix Turn is spent).
-- **Gated**: `gated:<GATE>` (draft) or `ready`.
-- Any other state: nothing to resume.
-- **Triage state**: `"{{BS_CLI}}" review record <branch> ...` persists passes, fix SHAs, `fix-used`, deferred items, and kept gate changes in a hidden PR-body block; `"{{BS_CLI}}" review get <branch>` reads them back across passes and resumed sessions.
+Orchestrator rules for T3 Code worker dispatch and post-worker verification (`/bs-run`, `/bs-review`). Core conventions: `{{BS_CONVENTIONS_CORE}}`; writer rules: `{{BS_CONVENTIONS_WRITER}}`.
 
 ## Dispatch
-Orchestrated workflows (`/bs-run exec`, `/bs-run loop`, `/bs-review`) dispatch every worker role through **T3 Code (`delegate_task`)** — never native harness subagents.
+Orchestrated workflows (`/bs-run`, `/bs-review` with `delegate_task`) run every worker role in a **T3 Code child thread (`delegate_task`)** — never native harness subagents.
 - **"Spawn worker `<Role>`"** means a fresh T3 Code child thread (zero chat history) routed per **Providers, Models & Routing** below.
-- **Who orchestrates**: the invoking thread orchestrates every role and always waits for the result. Workers never spawn workers.
-- **Prompts**: generate with `"{{BS_CLI}}" prompt <implementer|phase-implementer|reviewer|fixer|verifier> ...` so paths, base refs, `FIX_SHAS`, `DEFERRED`, and `KEPT_GATE` are auto-filled cleanly.
-- **What you may add to a prompt** (`--extra-file`): risks to probe, and questions for a review. Never conclusions, a suspected verdict, or how the code was implemented.
+- **Who orchestrates**: the invoking thread orchestrates every role and waits for completion; workers never spawn workers.
+- **Prompts**: generate with `"{{BS_CLI}}" prompt ...` (`NEXT_CMD`); `--extra-file` may pass risks to probe and review questions, never conclusions, suspected verdicts, or implementation summaries.
 
 ### Providers, Models & Routing
 Providers: `claude`, `agy`, `codex`, `pi`, or `host` (= `HOST_PROVIDER`).
 - **`HOST_PROVIDER`**: the provider of the orchestrating T3 Code thread (`agy`, `claude`, `codex`, `pi`, else `host`). Unsure → ask.
 - **Orchestrator reachability**: call `orchestrator_capabilities` once per run and pass all available providers as `--reachable <csv>` (including `HOST_PROVIDER` when listed). No `delegate_task` → omit `--reachable` (`role resolve` / `next` reports `PENDING_REVIEW` for orchestrated reviews, stops `/bs-run loop`/`/bs-run exec`; standalone `/bs-review` runs inline).
-- **Resolve every role separately via `"{{BS_CLI}}" role resolve`** (or pass `--host` / `--reachable` to `next`; never reuse one role's output for another or evaluate routing rules by hand):
-  ```bash
-  "{{BS_CLI}}" role resolve --host "$HOST_PROVIDER" --host-model "<session-model>" \
-    --role <implementer|phase-implementer|fixer|reviewer> \
-    [--pairing] [--implementer <p>] [--reviewer <p>] \
-    [--implementer-model <m>] [--reviewer-model <m>] \
-    [--reachable "<csv>"]
-  ```
+- **Resolve every role separately via `"{{BS_CLI}}" next` (or `"{{BS_CLI}}" role resolve --host "$HOST_PROVIDER" ...`)** — never reuse one role's output for another or evaluate routing rules by hand:
   - **Forward role/model flags (`--pairing`, `--implementer`, `--reviewer`, `--implementer-model`, `--reviewer-model`) ONLY if the user passed them.** Never add `--pairing` or pick another provider yourself: a fresh `delegate_task` child thread on `HOST_PROVIDER` already satisfies `NO SELF-REVIEW`.
   - Prints `PROVIDER`, `VIA`, `MODEL`, `EFFORT`, `ON_UNAVAILABLE`, `NOTE`. `NOTE` is not `none` → say it in chat.
 - **Execute per `VIA`**:
@@ -75,12 +49,3 @@ Providers: `claude`, `agy`, `codex`, `pi`, or `host` (= `HOST_PROVIDER`).
    - Never edit, stage, stash, discard, or commit its uncommitted work yourself.
    - Record `git log --oneline "origin/$BASE_BRANCH"..HEAD` and `git status --porcelain`, report the state (and child thread) to the user, and stop.
 8. **Implementer stopped for a user decision** (e.g. a plan's "stop and report" condition): ask the user, even with `--auto`. To apply their answer: edit on `$WORKING_BRANCH`, **Safe commit** (conventions-writer) it, run the **Full gate** yourself, and mark gated (`verify mark-gated`) before pushing to the Draft PR.
-
-## CI wait
-Every PR waits, phase PRs included.
-- `/bs-run loop` PRs: `"{{BS_CLI}}" review ci` runs this wait and applies the mapping below itself.
-- The final plan PR (`finalize_plan`): run `"{{BS_CLI}}" pr ci "<branch>"` yourself; it prints:
-  - `pass` or `none-configured`: not a failure.
-  - `skipped`: every check skipped (CI did not test this PR). Keep the review gate result with `CI: skipped`; tell the user a workflow `if:` excludes the branch, never say CI passed.
-  - `fail <check>,…` or `conflict` → `BLOCKED_BY_CI` with those checks, or with `merge conflict with <base>`.
-  - Exit 3 (gh still failing after its own retries, e.g. no PR) → `BLOCKED_BY_CI` with its error; never retry it yourself.

@@ -6,7 +6,7 @@ description: "Generic driver for any declarative JSON workflow schema in workflo
 # Generic Workflow Runner (bs-run)
 
 Invoking `/bs-run <workflow> [options]` drives any named workflow in `workflows/flows/<name>/workflow.json`, `<repo>/.bootstrap/flows/<name>/workflow.json`, or `--schema <path>`, and authorizes the git/PR operations that workflow's schema directs.
-- Core: `{{BS_CONVENTIONS_CORE}}`; writer: `{{BS_CONVENTIONS_WRITER}}`; dispatch/states/CI: `{{BS_DISPATCH}}`; driven by `"{{BS_CLI}}" next`.
+- Core: `{{BS_CONVENTIONS_CORE}}`; writer: `{{BS_CONVENTIONS_WRITER}}`; dispatch/verify: `{{BS_DISPATCH}}`; driven by `"{{BS_CLI}}" next`.
 
 ## Must not break
 1. **Follow `bs next` and its `RULE` lines strictly.** Never skip or mask quality gates, and verify every dispatched writer per **Verify** (dispatch).

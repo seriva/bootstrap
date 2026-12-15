@@ -1098,7 +1098,7 @@ r="$(new_repo)"
 mkdir -p "$r/.github/workflows"; echo 'name: CI' > "$r/.github/workflows/ci.yml"
 git -C "$r" add .github; git -C "$r" commit -q -m ci
 GATED="$(printf '## Review Status\n\n**Gate:** PASSED (Pass 1)\n\nreport')"
-# ci_record [<mergeable>]: a gated draft PR, optionally with a mergeable state for bs-pr-ci
+# ci_record [<mergeable>]: a gated draft PR, optionally with a mergeable state for bs pr ci
 ci_record() {
   pr_record OPEN true 0 "$GATED"
   python3 - "$FAKE_GH/pr-view.json" "${1:-MERGEABLE}" <<'PY'
@@ -1141,7 +1141,7 @@ review_state ci feat/x "Pass 1"
 expect_code "ci gh error while waiting: exit 0" 0
 expect_eq "ci gh error while waiting: BLOCKED_BY_CI error" "$(printf '%s\n' "$OUT" | head -n 1)" "BLOCKED_BY_CI error"
 check "ci gh error while waiting: Gate line carries the error" sh -c 'grep -q "CI wait failed: HTTP 502" "$1"' _ "$FAKE_GH/pr-edit.body"
-check "ci gh error: bs-pr-ci's next line is not passed through" sh -c '! grep -q "^next: " "$1"' _ "$SANDBOX/stderr"
+check "ci gh error: bs pr ci's next line is not passed through" sh -c '! grep -q "^next: " "$1"' _ "$SANDBOX/stderr"
 ci_record; echo 1 > "$FAKE_GH/pr-ready.rc"
 review_state ci feat/x "Pass 1"
 expect_code "ci: gh pr ready failure: exit 3" 3

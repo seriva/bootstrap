@@ -72,22 +72,13 @@ SKILL_DIR_HOSTS=(
 )
 
 # Skills reference sibling installed skills via {{<SKILL_UPPER>_SKILL}} placeholders
-# (e.g. {{BS_REVIEW_SKILL}}, {{BS_PLAN_SKILL}}), shared docs via {{BS_<DOC_UPPER>}},
-# the unified CLI via {{BS_CLI}}, and default paired models.
+# (e.g. {{BS_REVIEW_SKILL}}, {{BS_PLAN_SKILL}}), shared docs and role briefs via {{BS_<DOC_UPPER>}},
+# and the unified CLI via {{BS_CLI}}.
 sed_escape() {
   printf '%s' "$1" | sed 's/[&|\\]/\\&/g'
 }
 
-SHARED_SED_ARGS=(
-  -e "s|{{BS_MODEL_CLAUDE}}|$(sed_escape "$BS_MODEL_CLAUDE")|g"
-  -e "s|{{BS_MODEL_AGY}}|$(sed_escape "$BS_MODEL_AGY")|g"
-  -e "s|{{BS_MODEL_CODEX}}|$(sed_escape "$BS_MODEL_CODEX")|g"
-  -e "s|{{BS_MODEL_PI}}|$(sed_escape "$BS_MODEL_PI")|g"
-  -e "s|{{BS_FIX_MODEL_CLAUDE}}|$(sed_escape "${BS_FIX_MODEL_CLAUDE:-none}")|g"
-  -e "s|{{BS_FIX_MODEL_AGY}}|$(sed_escape "${BS_FIX_MODEL_AGY:-none}")|g"
-  -e "s|{{BS_FIX_MODEL_CODEX}}|$(sed_escape "${BS_FIX_MODEL_CODEX:-none}")|g"
-  -e "s|{{BS_FIX_MODEL_PI}}|$(sed_escape "${BS_FIX_MODEL_PI:-none}")|g"
-)
+SHARED_SED_ARGS=()
 # Track placeholder keys to catch collisions.
 SEEN_PLACEHOLDER_KEYS=""
 register_placeholder() {

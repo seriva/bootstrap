@@ -222,7 +222,7 @@ def _fetch_body(branch: str, cwd: str | None = None) -> str:
 
 
 def _edit_pr_body(branch: str, new_body: str, cwd: str | None = None) -> None:
-    fd, tmp_path = tempfile.mkstemp(prefix="bs-review-state.body.")
+    fd, tmp_path = tempfile.mkstemp(prefix="bs-review.body.")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(new_body)
