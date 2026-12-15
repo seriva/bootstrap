@@ -1,0 +1,85 @@
+{
+  "$schema": "../workflow.schema.json",
+  "schema_version": 1,
+  "name": "review",
+  "facts": ["diff"],
+  "start_state": "prepare_target",
+  "rules_ref": "rules.md#workflow",
+  "emit": {
+    "BASE": "{diff_base}",
+    "DIFF": "{diff_cmd}",
+    "WORKDIR": "{workdir}",
+    "UNTRACKED": "{untracked}"
+  },
+  "emit_optional": {
+    "DIFF_NOTE": "{note}",
+    "PR": "{pr}"
+  },
+  "states": {
+    "prepare_target": {
+      "description": "Record pre-review `bs tree hash` and resolve `bs diff target`.",
+      "action": "evaluate",
+      "transitions": [
+        {
+          "trigger": "standalone_inline",
+          "target": "execute_inline",
+          "when": { "standalone": true, "has_delegate": false }
+        },
+        {
+          "trigger": "target_resolved",
+          "target": "execute_review",
+          "when": {}
+        }
+      ]
+    },
+    "execute_inline": {
+      "description": "Run role-reviewer inline when standalone without delegate_task.",
+      "action": "run_inline",
+      "role": "reviewer",
+      "rules_ref": "rules.md#execute-inline",
+      "next": "run role-reviewer inline against DIFF in WORKDIR, then clean up PR worktree (if any) and compare `bs tree hash`",
+      "transitions": [
+        { "trigger": "review_completed", "target": "verify_and_cleanup" }
+      ]
+    },
+    "execute_review": {
+      "description": "Dispatch fresh Code Reviewer via delegate_task.",
+      "action": "dispatch",
+      "role": "reviewer",
+      "route_role": "reviewer",
+      "verify": "readonly",
+      "rules_ref": "rules.md#execute-review",
+      "next_cmd": "\"{cli}\" prompt reviewer --workdir \"{workdir}\" --base \"{diff_base}\" --target \"{diff_cmd}\" --untracked \"{untracked}\"",
+      "next": "dispatch fresh Code Reviewer via delegate_task using the rendered prompt, then clean up PR worktree (if any), compare `bs tree hash`, and verify reply sections",
+      "transitions": [
+        {
+          "trigger": "reviewer_unreachable",
+          "target": "pending_review",
+          "when": { "role_via": "pending-review" }
+        },
+        { "trigger": "review_completed", "target": "verify_and_cleanup" }
+      ]
+    },
+    "verify_and_cleanup": {
+      "description": "Cleanup PR worktree, re-check `bs tree hash`, verify reply sections, echo and return.",
+      "action": "run_command",
+      "next": "cleanup PR worktree (if any), compare `bs tree hash`, verify sections, and return findings",
+      "transitions": [
+        { "trigger": "verified", "target": "done" },
+        { "trigger": "missing_sections_retry_exhausted", "target": "pending_review" }
+      ]
+    },
+    "pending_review": {
+      "description": "Dispatched review could not complete reliably.",
+      "action": "stop",
+      "terminal": true,
+      "next": "report PENDING_REVIEW and stop (no reachable delegate_task reviewer)"
+    },
+    "done": {
+      "description": "Review complete and returned to caller.",
+      "action": "stop",
+      "terminal": true,
+      "next": "echo findings and return"
+    }
+  }
+}

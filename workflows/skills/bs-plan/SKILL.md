@@ -6,7 +6,7 @@ description: Conducts an empirical codebase audit with probe verification, defin
 # Autonomous Design Plan Generator (bs-plan)
 
 Invoking `/bs-plan` authorizes inspecting code, running non-destructive probes and tests, writing a plan under `plans/`, and linking it in `plans/roadmap.md`.
-- Core conventions live in `{{BS_CONVENTIONS_CORE}}`; plan states (`bs-plan-state`) live in **States** (dispatch) (`{{BS_DISPATCH}}`).
+- Core conventions live in `{{BS_CONVENTIONS_CORE}}`; plan states (`"{{BS_CLI}}" plan state`) live in **States** (dispatch) (`{{BS_DISPATCH}}`).
 
 ## Must not break
 1. **Probe before claiming.** Every gap, baseline, and code claim in a plan is backed by a recorded probe or a read of the code.
@@ -43,7 +43,7 @@ Invoking `/bs-plan` authorizes inspecting code, running non-destructive probes a
    - Versioned: `$TARGET_REPO/plans/vX.Y.Z/<plan-slug>-plan.md`.
    - Continuous: `$TARGET_REPO/plans/<plan-slug>-plan.md`.
 2. **Implementation Tasks (The Phase Contract)**:
-   - **1 Phase = 1 `/bs-loop` Run**: 1 phase branch, 1 PR, 1 isolated 2-pass review.
+   - **1 Phase = 1 `/bs-run loop` Run**: 1 phase branch, 1 PR, 1 isolated 2-pass review.
    - **Grouping**:
      - Group tasks strictly by root cause and shared file/subsystem locality.
      - Never create catch-all phases that bundle unrelated modules just to pad the task count.
@@ -62,15 +62,15 @@ Invoking `/bs-plan` authorizes inspecting code, running non-destructive probes a
    - **Commits**:
      - Each task = 1 atomic commit that passes the commit hook on its own. A breaking change ships in the same task as its migrations.
      - Each phase = 1 PR merged with a merge commit.
-   - **Audience**: the plan is for agents (dense, symbol-heavy text and IDs are fine). Exception: the **Release note:** header line, which `/bs-loop` turns into the `CHANGELOG.md` entry; write it for someone upgrading, per `AGENTS.md` **Changelog**.
-   - **No gate-only work**: no phases or tasks that only run tests or lint, or only write the changelog (`/bs-loop` does those).
+   - **Audience**: the plan is for agents (dense, symbol-heavy text and IDs are fine). Exception: the **Release note:** header line, which `/bs-run loop` turns into the `CHANGELOG.md` entry; write it for someone upgrading, per `AGENTS.md` **Changelog**.
+   - **No gate-only work**: no phases or tasks that only run tests or lint, or only write the changelog (`/bs-run loop` does those).
    - **Docs**: put user-facing docs updates in the last phase that changes behavior.
 
 ### Step 5: Link Roadmap & Summary
 1. Link the new plan in `$TARGET_REPO/plans/roadmap.md`: under `## [vX.Y.Z]` (versioned) or `## Upcoming` (continuous).
 2. Present a concise summary: plan link, probe findings, scope boundaries, next steps.
    - Remind the user to optionally run `/bs-plan review` in a fresh session.
-   - Then to commit the plan and `plans/roadmap.md` (`docs(<plan-slug>): add design plan`) before `/bs-exec` (which requires a clean tree).
+   - Then to commit the plan and `plans/roadmap.md` (`docs(<plan-slug>): add design plan`) before `/bs-run exec` (which requires a clean tree).
 
 ---
 
@@ -81,7 +81,7 @@ Audits and tightens an existing plan against `$TARGET_REPO`.
 
 1. **Target & Plan**:
    - Run Step 1.
-   - `$PLAN_FILE`: `<plan-path>`, else the one plan `"{{BS_PLAN_STATE}}" active` lists (it lists several → ask).
+   - `$PLAN_FILE`: `<plan-path>`, else the one plan `"{{BS_CLI}}" plan state active` lists (it lists several → ask).
    - **Plan branch check**: `feat/<plan-slug>` exists locally or on origin → the plan is in progress there and other copies are stale. Check it out and `git pull --ff-only` before reading or editing the plan (tree dirty → ask).
 2. **Empirical Plan Audit**: audit `$PLAN_FILE` against `$TARGET_REPO` with read-only probes per **Probes** (conventions-core):
    - **Codebase accuracy (Step 2)**:
@@ -101,7 +101,7 @@ Audits and tightens an existing plan against `$TARGET_REPO`.
 3. **Revise & Summarize**:
    - Scope or design trade-off → ask the user per **Blockers** (AGENTS.md).
    - Otherwise fix verified issues in `$PLAN_FILE` in place.
-   - Report findings, probes run, and edits made (or `PLAN_LGTM`), and remind the user to commit before `/bs-exec`.
+   - Report findings, probes run, and edits made (or `PLAN_LGTM`), and remind the user to commit before `/bs-run exec`.
 
 ---
 
@@ -115,7 +115,7 @@ Run by the user to turn open entries in `plans/follow-ups.md` (**Follow-ups** (c
   - Deferred entries: only if the user asks.
 
 1. **Context**:
-   - Step 1 above, plus the Scope Rule & Boundary Matrix of every active plan (`"{{BS_PLAN_STATE}}" active`).
+   - Step 1 above, plus the Scope Rule & Boundary Matrix of every active plan (`"{{BS_CLI}}" plan state active`).
    - With `<plan-path>`: run the **Plan branch check** (Review Mode Step 1) for it now.
 2. **Re-probe every entry** per **Probes** (conventions-core):
    - Entries that no longer reproduce, or are already scheduled in an active plan → propose them for deletion.
@@ -140,4 +140,4 @@ Run by the user to turn open entries in `plans/follow-ups.md` (**Follow-ups** (c
 7. **Summary**:
    - Report the re-probes, each cluster's decision, new phases or plans, and deferrals.
    - Remind the user to optionally run `/bs-plan review` in a fresh session.
-   - Then to commit the updated files (`docs(<plan-slug>): schedule review follow-ups`, with `plans/roadmap.md` if a plan was created) before `/bs-exec` (on `feat/<plan-slug>` when extending a plan).
+   - Then to commit the updated files (`docs(<plan-slug>): schedule review follow-ups`, with `plans/roadmap.md` if a plan was created) before `/bs-run exec` (on `feat/<plan-slug>` when extending a plan).

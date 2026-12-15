@@ -2,24 +2,13 @@
 set -euo pipefail
 
 # ==============================================================================
-# Helper script tests
-# Runs workflows/shared/scripts/bs-tree-state and bs-commit against throwaway
-# git repos in a temp dir. Every call must leave the working tree unchanged.
+# Unified bs CLI integration tests
+# Runs workflows/cli/bs subcommands against throwaway git repos and fake gh in a
+# temp dir. Every call must leave the working tree unchanged.
 # ==============================================================================
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TREE_STATE="$REPO_DIR/workflows/shared/scripts/bs-tree-state"
-COMMIT="$REPO_DIR/workflows/shared/scripts/bs-commit"
-PLAN_STATE="$REPO_DIR/workflows/shared/scripts/bs-plan-state"
-REVIEW_STATE="$REPO_DIR/workflows/shared/scripts/bs-review-state.py"
-PLAN_BRANCH="$REPO_DIR/workflows/shared/scripts/bs-plan-branch"
-DIFF_TARGET="$REPO_DIR/workflows/shared/scripts/bs-diff-target"
-WORKTREE="$REPO_DIR/workflows/shared/scripts/bs-worktree"
-PR_CI="$REPO_DIR/workflows/shared/scripts/bs-pr-ci"
-RESOLVE_ROLE="$REPO_DIR/workflows/shared/scripts/bs-resolve-role"
-VERIFY_COMMITS="$REPO_DIR/workflows/shared/scripts/bs-verify-commits"
-GATE_RUN="$REPO_DIR/workflows/shared/scripts/bs-gate-run"
-CHECK_REVIEW="$REPO_DIR/workflows/shared/scripts/bs-check-review.py"
+BS="$REPO_DIR/workflows/cli/bs"
 SANDBOX="$(mktemp -d "${TMPDIR:-/tmp}/bootstrap-scripts.XXXXXX")"
 trap 'rm -rf "$SANDBOX"' EXIT
 
@@ -211,105 +200,105 @@ GH_PATH="$SANDBOX/bin:$PATH"
 fake_gh_reset() { rm -rf "$FAKE_GH"; mkdir -p "$FAKE_GH"; }
 gh_calls() { if [ -f "$FAKE_GH/calls" ]; then grep -c "^$1" "$FAKE_GH/calls" || true; else echo 0; fi; }
 
-echo "== bs-tree-state"
+echo "== bs tree"
 r="$(new_repo)"
-run_in "$r" "$TREE_STATE" hash
+run_in "$r" "$BS" tree hash
 expect_code "hash: clean tree" 0
 h1="$OUT"
-run_in "$r" "$TREE_STATE" hash
+run_in "$r" "$BS" tree hash
 expect_eq "hash: identical across two calls" "$OUT" "$h1"
-run_in "$r" "$TREE_STATE" dirty
+run_in "$r" "$BS" tree dirty
 expect_code "dirty: clean tree" 0
 expect_eq "dirty: clean tree lists nothing" "$OUT" ""
 
 e="$(new_repo --empty)"
-run_in "$e" "$TREE_STATE" hash
+run_in "$e" "$BS" tree hash
 expect_code "hash: unborn HEAD" 0
-run_in "$e" "$TREE_STATE" dirty
+run_in "$e" "$BS" tree dirty
 expect_code "dirty: unborn HEAD" 0
 echo x > "$e/staged.txt"
 git -C "$e" add staged.txt
 echo y > "$e/staged.txt"
-run_in "$e" "$TREE_STATE" hash
+run_in "$e" "$BS" tree hash
 expect_code "hash: unborn HEAD with staged file" 0
 eh1="$OUT"
 echo z > "$e/staged.txt"
-run_in "$e" "$TREE_STATE" hash
+run_in "$e" "$BS" tree hash
 expect_ne "hash: unborn HEAD sees unstaged edits" "$OUT" "$eh1"
-run_in "$e" "$TREE_STATE" dirty
+run_in "$e" "$BS" tree dirty
 expect_eq "dirty: unborn HEAD lists staged file" "$OUT" "staged.txt"
 
 echo a > "$r/sp ace.txt"
 echo a > "$r/café.txt"
-run_in "$r" "$TREE_STATE" dirty
+run_in "$r" "$BS" tree dirty
 expect_eq "dirty: spaces and UTF-8 names listed literally" "$OUT" "$(printf 'café.txt\nsp ace.txt')"
-run_in "$r" "$TREE_STATE" hash
+run_in "$r" "$BS" tree hash
 h2="$OUT"
 expect_ne "hash: sees new untracked files" "$h2" "$h1"
 echo b > "$r/sp ace.txt"
-run_in "$r" "$TREE_STATE" hash
+run_in "$r" "$BS" tree hash
 h3="$OUT"
 expect_ne "hash: sees untracked content change" "$h3" "$h2"
 chmod +x "$r/sp ace.txt"
-run_in "$r" "$TREE_STATE" hash
+run_in "$r" "$BS" tree hash
 expect_ne "hash: sees untracked exec-bit change" "$OUT" "$h3"
 ln -s a "$r/link"
-run_in "$r" "$TREE_STATE" hash
+run_in "$r" "$BS" tree hash
 h4="$OUT"
 ln -sfn b "$r/link"
-run_in "$r" "$TREE_STATE" hash
+run_in "$r" "$BS" tree hash
 expect_ne "hash: sees untracked symlink retarget" "$OUT" "$h4"
 
 r="$(new_repo)"
 mkdir -p "$r/nested"
 git -C "$r/nested" init -q
 echo one > "$r/nested/file.txt"
-run_in "$r" "$TREE_STATE" hash
+run_in "$r" "$BS" tree hash
 n1="$OUT"
 echo two > "$r/nested/file.txt"
-run_in "$r" "$TREE_STATE" hash
+run_in "$r" "$BS" tree hash
 expect_ne "hash: sees changes inside an untracked nested repo" "$OUT" "$n1"
 
 r="$(new_repo)"
 echo changed > "$r/base.txt"
-run_in "$r" "$TREE_STATE" hash
+run_in "$r" "$BS" tree hash
 s1="$OUT"
 git -C "$r" add base.txt
-run_in "$r" "$TREE_STATE" hash
+run_in "$r" "$BS" tree hash
 expect_ne "hash: sees a staged-only change" "$OUT" "$s1"
 mkdir -p "$r/sub"
 echo u > "$r/sub/untracked.txt"
-run_in "$r" "$TREE_STATE" hash
+run_in "$r" "$BS" tree hash
 root_hash="$OUT"
-run_in "$r" "$TREE_STATE" dirty
+run_in "$r" "$BS" tree dirty
 root_dirty="$OUT"
-run_in "$r/sub" "$TREE_STATE" hash
+run_in "$r/sub" "$BS" tree hash
 expect_eq "hash: same from a subdirectory" "$OUT" "$root_hash"
-run_in "$r/sub" "$TREE_STATE" dirty
+run_in "$r/sub" "$BS" tree dirty
 expect_eq "dirty: same root-relative paths from a subdirectory" "$OUT" "$root_dirty"
 
 r="$(new_repo)"
-run_in "$r" "$TREE_STATE" hash
+run_in "$r" "$BS" tree hash
 c1="$OUT"
 git -C "$r" commit -q --allow-empty -m "empty"
-run_in "$r" "$TREE_STATE" hash
+run_in "$r" "$BS" tree hash
 expect_ne "hash: sees a new commit on a clean tree" "$OUT" "$c1"
 
 # Leftover .probes/ hidden by .git/info/exclude must still change hash (including exec bit)
 echo '.probes/' >> "$r/.git/info/exclude"
-run_in "$r" "$TREE_STATE" hash
+run_in "$r" "$BS" tree hash
 p1="$OUT"
 mkdir -p "$r/.probes"
 echo probe > "$r/.probes/repro.sh"
-run_in "$r" "$TREE_STATE" hash
+run_in "$r" "$BS" tree hash
 p2="$OUT"
 expect_ne "hash: sees leftover .probes/ even when in .git/info/exclude" "$p2" "$p1"
 chmod +x "$r/.probes/repro.sh"
-run_in "$r" "$TREE_STATE" hash
+run_in "$r" "$BS" tree hash
 expect_ne "hash: sees exec-bit change in excluded .probes/" "$OUT" "$p2"
 rm -rf "$r/.probes"
 
-echo "== bs-tree-state baseline"
+echo "== bs tree baseline"
 r="$(new_repo)"
 echo a > "$r/a.txt"
 echo b > "$r/b.txt"
@@ -320,7 +309,7 @@ git -C "$r" commit -q -m files
 echo a2 > "$r/a.txt"
 echo c2 > "$r/c.txt"
 set -- a.txt b.txt d c.txt
-run_in "$r" "$TREE_STATE" baseline -- "$@"
+run_in "$r" "$BS" tree baseline -- "$@"
 expect_code "baseline: succeeds" 0
 b0="$OUT"
 expect_eq "baseline: one line per path plus staged" "$(printf '%s\n' "$b0" | wc -l | tr -d ' ')" 5
@@ -328,57 +317,57 @@ expect_eq "baseline: directory is non-file" "$(printf '%s\n' "$b0" | sed -n 3p)"
 # changed_lines <before> <after>: line numbers that differ
 changed_lines() { diff <(printf '%s\n' "$1") <(printf '%s\n' "$2") | sed -n 's/^\([0-9][0-9]*\)c.*/\1/p' | tr '\n' ' '; }
 echo a3 > "$r/a.txt"
-run_in "$r" "$TREE_STATE" baseline -- "$@"
+run_in "$r" "$BS" tree baseline -- "$@"
 expect_eq "baseline: edited file changes only its line" "$(changed_lines "$b0" "$OUT")" "1 "
 b1="$OUT"
 rm "$r/b.txt"
-run_in "$r" "$TREE_STATE" baseline -- "$@"
+run_in "$r" "$BS" tree baseline -- "$@"
 expect_eq "baseline: deleted file changes only its line" "$(changed_lines "$b1" "$OUT")" "2 "
 expect_eq "baseline: deleted file is missing" "$(printf '%s\n' "$OUT" | sed -n 2p)" "missing b.txt"
 b2="$OUT"
 git -C "$r" add c.txt
-run_in "$r" "$TREE_STATE" baseline -- "$@"
+run_in "$r" "$BS" tree baseline -- "$@"
 expect_eq "baseline: staging changes only the staged line" "$(changed_lines "$b2" "$OUT")" "5 "
-run_in "$r" "$TREE_STATE" baseline
+run_in "$r" "$BS" tree baseline
 expect_code "baseline: no paths is a usage error" 2
 
 mkdir -p "$SANDBOX/plain"
-OUT="$(cd "$SANDBOX/plain" && "$TREE_STATE" hash 2>/dev/null)" && CODE=0 || CODE=$?
+OUT="$(cd "$SANDBOX/plain" && "$BS" tree hash 2>/dev/null)" && CODE=0 || CODE=$?
 expect_code "not a repo: exit 2" 2
 
-echo "== bs-commit"
+echo "== bs commit"
 r="$(new_repo)"
 echo t > "$r/task.txt"
 echo s > "$r/stray.txt"
 git -C "$r" add task.txt stray.txt
 h="$(head_of "$r")" i="$(index_hash "$r")"
-run_in "$r" "$COMMIT" -m "feat: task" -- task.txt
+run_in "$r" "$BS" commit -m "feat: task" -- task.txt
 expect_code "stray staged path: exit 3" 3
 expect_eq "stray staged path: nothing committed" "$(head_of "$r")" "$h"
 expect_eq "stray staged path: index untouched" "$(index_hash "$r")" "$i"
 check "stray staged path: named on stderr" grep -qx 'stray.txt' "$SANDBOX/stderr"
 expect_next "stray staged path: next action restores it" "git restore --staged"
-run_in "$r" "$COMMIT" -m "feat: task" -m "Body explains why." -- task.txt stray.txt
+run_in "$r" "$BS" commit -m "feat: task" -m "Body explains why." -- task.txt stray.txt
 expect_code "allowed paths: exit 0" 0
 expect_eq "allowed paths: prints short SHA" "$OUT" "$(git -C "$r" rev-parse --short HEAD)"
 expect_eq "two -m: subject and body" "$(git -C "$r" log -1 --format=%B | sed '/^$/d' | tr '\n' '|')" "feat: task|Body explains why.|"
 
 git -C "$r" mv task.txt renamed.txt
-run_in "$r" "$COMMIT" -m "refactor: rename" -- renamed.txt
+run_in "$r" "$BS" commit -m "refactor: rename" -- renamed.txt
 expect_code "rename: old side must be allowed (exit 3)" 3
-run_in "$r" "$COMMIT" -m "refactor: rename" -- task.txt renamed.txt
+run_in "$r" "$BS" commit -m "refactor: rename" -- task.txt renamed.txt
 expect_code "rename: both sides allowed (exit 0)" 0
 
 mkdir -p "$r/docs/deep"
 echo d > "$r/docs/deep/guide.md"
 git -C "$r" add docs
-run_in "$r" "$COMMIT" -m "docs: guide" -- docs/
+run_in "$r" "$BS" commit -m "docs: guide" -- docs/
 expect_code "docs/ prefix matches nested paths" 0
 
 mkdir -p "$r/sub"
 echo s > "$r/sub/f.txt"
 git -C "$r" add sub/f.txt
-run_in "$r/sub" "$COMMIT" -m "feat: sub" -- sub/f.txt
+run_in "$r/sub" "$BS" commit -m "feat: sub" -- sub/f.txt
 expect_code "from a subdirectory with root-relative paths" 0
 
 echo "extra" > "$r/extra.txt"
@@ -386,7 +375,7 @@ echo more >> "$r/base.txt"
 git -C "$r" add base.txt
 add_hook "$r" 'git add extra.txt'
 h="$(head_of "$r")"
-run_in "$r" "$COMMIT" -m "feat: base" -- base.txt
+run_in "$r" "$BS" commit -m "feat: base" -- base.txt
 expect_code "hook stages an extra file: exit 4" 4
 expect_eq "hook stages an extra file: HEAD restored" "$(head_of "$r")" "$h"
 check "hook stages an extra file: named on stderr" grep -qx 'extra.txt' "$SANDBOX/stderr"
@@ -396,44 +385,44 @@ git -C "$r" reset -q -- extra.txt
 
 add_hook "$r" 'exit 1'
 h="$(head_of "$r")" i="$(index_hash "$r")"
-run_in "$r" "$COMMIT" -m "feat: base" -- base.txt
+run_in "$r" "$BS" commit -m "feat: base" -- base.txt
 expect_code "failing hook: exit 5" 5
 expect_eq "failing hook: HEAD unchanged" "$(head_of "$r")" "$h"
 expect_eq "failing hook: index unchanged" "$(index_hash "$r")" "$i"
 
 add_hook "$r" 'printf "%s" "$LEFTHOOK_EXCLUDE" > "$(git rev-parse --git-dir)/seen-exclude"'
-run_in "$r" "$COMMIT" -m "feat: base" -- base.txt
+run_in "$r" "$BS" commit -m "feat: base" -- base.txt
 expect_eq "default excluded hook is test" "$(cat "$r/.git/seen-exclude")" "test"
 echo again >> "$r/base.txt"
 git -C "$r" add base.txt
-run_in "$r" "$COMMIT" --exclude-hook unit -m "feat: base" -- base.txt
+run_in "$r" "$BS" commit --exclude-hook unit -m "feat: base" -- base.txt
 expect_eq "--exclude-hook name reaches LEFTHOOK_EXCLUDE" "$(cat "$r/.git/seen-exclude")" "unit"
 rm "$r/.git/hooks/pre-commit"
 
 e="$(new_repo --empty)"
 echo one > "$e/one.txt"
 git -C "$e" add one.txt
-run_in "$e" "$COMMIT" -m "feat: first" -- one.txt
+run_in "$e" "$BS" commit -m "feat: first" -- one.txt
 expect_code "first commit in an empty repo" 0
 e="$(new_repo --empty)"
 echo one > "$e/one.txt"
 echo extra > "$e/extra.txt"
 git -C "$e" add one.txt
 add_hook "$e" 'git add extra.txt'
-run_in "$e" "$COMMIT" -m "feat: first" -- one.txt
+run_in "$e" "$BS" commit -m "feat: first" -- one.txt
 expect_code "first commit with hook-staged extra: exit 4" 4
 expect_eq "first commit undone: no HEAD" "$(head_of "$e")" "none"
 
 add_hook "$r" 'printf "%s" "${LEFTHOOK_EXCLUDE-unset}" > "$(git rev-parse --git-dir)/seen-exclude"'
 echo third >> "$r/base.txt"
 git -C "$r" add base.txt
-run_in "$r" "$COMMIT" --exclude-hook '' -m "feat: base" -- base.txt
+run_in "$r" "$BS" commit --exclude-hook '' -m "feat: base" -- base.txt
 expect_code "--exclude-hook '': exit 0" 0
 expect_eq "--exclude-hook '': LEFTHOOK_EXCLUDE left unset" "$(cat "$r/.git/seen-exclude")" "unset"
 rm "$r/.git/hooks/pre-commit"
 
 h="$(head_of "$r")"
-run_in "$r" "$COMMIT" -m "feat: nothing" -- base.txt
+run_in "$r" "$BS" commit -m "feat: nothing" -- base.txt
 expect_code "nothing staged: exit 6" 6
 expect_eq "nothing staged: nothing committed" "$(head_of "$r")" "$h"
 
@@ -442,38 +431,38 @@ echo long >> "$r/base.txt"
 git -C "$r" add base.txt
 h="$(head_of "$r")" i="$(index_hash "$r")"
 long_subject="feat(some-plan-slug): $(printf 'x%.0s' $(seq 1 51))" # 73 chars
-run_in "$r" "$COMMIT" -m "$long_subject" -- base.txt
+run_in "$r" "$BS" commit -m "$long_subject" -- base.txt
 expect_code "subject over 72 chars: exit 2" 2
 expect_eq "subject over 72 chars: nothing committed" "$(head_of "$r")" "$h"
 expect_eq "subject over 72 chars: index unchanged" "$(index_hash "$r")" "$i"
 check "subject over 72 chars: no hook ran" test ! -e "$r/.git/hook-ran"
 check "subject over 72 chars: length on stderr" grep -q 'subject is 73 chars' "$SANDBOX/stderr"
 expect_next "subject over 72 chars: next action fixes the call" "fix the call"
-run_in "$r" "$COMMIT" -m "${long_subject%x}" -m "$long_subject in the body is fine" -- base.txt
+run_in "$r" "$BS" commit -m "${long_subject%x}" -m "$long_subject in the body is fine" -- base.txt
 expect_code "subject of exactly 72 chars (long body): exit 0" 0
 rm -f "$r/.git/hooks/pre-commit" "$r/.git/hook-ran"
 
 echo dot > "$r/dot.txt"
 git -C "$r" add dot.txt
-run_in "$r" "$COMMIT" -m "feat: dot" -- ./dot.txt
+run_in "$r" "$BS" commit -m "feat: dot" -- ./dot.txt
 expect_code "./ prefix is normalized: exit 0" 0
 expect_eq "./ prefix is normalized: commits the file" "$(git -C "$r" show --name-only --format= HEAD)" "dot.txt"
 echo dot2 > "$r/dot.txt"
 git -C "$r" add dot.txt
 h="$(head_of "$r")" i="$(index_hash "$r")"
 for bad in "$r/dot.txt" ../dot.txt sub/../dot.txt . ./; do
-  run_in "$r" "$COMMIT" -m "feat: dot" -- "$bad"
+  run_in "$r" "$BS" commit -m "feat: dot" -- "$bad"
   expect_code "not repo-root-relative ($bad): exit 2" 2
 done
 expect_eq "not repo-root-relative: nothing committed" "$(head_of "$r")" "$h"
 expect_eq "not repo-root-relative: index untouched" "$(index_hash "$r")" "$i"
 git -C "$r" commit -q -m dot2
 
-run_in "$r" "$COMMIT" -- base.txt
+run_in "$r" "$BS" commit -- base.txt
 expect_code "missing -m: usage error" 2
-run_in "$r" "$COMMIT" -m "feat: x"
+run_in "$r" "$BS" commit -m "feat: x"
 expect_code "no allowed paths: usage error" 2
-OUT="$(cd "$SANDBOX/plain" && "$COMMIT" -m x -- a 2>/dev/null)" && CODE=0 || CODE=$?
+OUT="$(cd "$SANDBOX/plain" && "$BS" commit -m x -- a 2>/dev/null)" && CODE=0 || CODE=$?
 expect_code "not a repo: exit 2" 2
 
 # Leftover .probes/ fails fast before committing
@@ -481,20 +470,20 @@ echo ptest > "$r/ptest.txt"
 git -C "$r" add ptest.txt
 mkdir -p "$r/.probes"
 echo tmp > "$r/.probes/x.sh"
-run_in "$r" "$COMMIT" -m "feat: ptest" -- ptest.txt
+run_in "$r" "$BS" commit -m "feat: ptest" -- ptest.txt
 expect_code "leftover .probes/: exit 7" 7
 expect_next "leftover .probes/: next removes .probes" "rm -rf .probes"
 rm -rf "$r/.probes"
 git -C "$r" reset -q HEAD ptest.txt
 rm -f "$r/ptest.txt"
 
-echo "== bs-commit --only"
+echo "== bs commit --only"
 r="$(new_repo)"
 echo user > "$r/user.txt"
 git -C "$r" add user.txt
 echo task > "$r/task.txt"
 git -C "$r" add task.txt
-run_in "$r" "$COMMIT" --only -m "feat: task" -- task.txt
+run_in "$r" "$BS" commit --only -m "feat: task" -- task.txt
 expect_code "--only: exit 0" 0
 expect_eq "--only: commits only the task file" "$(git -C "$r" show --name-only --format= HEAD)" "task.txt"
 expect_eq "--only: user's staged change stays staged" "$(git -C "$r" diff --cached --name-only)" "user.txt"
@@ -503,7 +492,7 @@ echo task2 > "$r/task.txt"
 git -C "$r" add task.txt
 # The hook "formats" task.txt in the commit's index only, so the working tree stays untouched.
 add_hook "$r" 'blob=$(printf fixed | git hash-object -w --stdin) && git update-index --cacheinfo "100644,$blob,task.txt"'
-run_in "$r" "$COMMIT" --only -m "feat: task" -- task.txt
+run_in "$r" "$BS" commit --only -m "feat: task" -- task.txt
 expect_code "--only with hook rewrite: exit 0" 0
 expect_eq "--only with hook rewrite: commit has the hook's fix" "$(git -C "$r" show HEAD:task.txt)" "fixed"
 check "--only with hook rewrite: index matches HEAD for the task file" git -C "$r" diff --cached --quiet -- task.txt
@@ -513,22 +502,22 @@ rm "$r/.git/hooks/pre-commit"
 mkdir -p "$r/sub"
 echo s > "$r/sub/f.txt"
 git -C "$r" add sub/f.txt
-run_in "$r/sub" "$COMMIT" --only -m "feat: sub" -- sub/f.txt
+run_in "$r/sub" "$BS" commit --only -m "feat: sub" -- sub/f.txt
 expect_code "--only from a subdirectory with root-relative paths" 0
 expect_eq "--only from a subdirectory: commits the file" "$(git -C "$r" show --name-only --format= HEAD)" "sub/f.txt"
 
 mkdir -p "$r/docs"
 echo d > "$r/docs/a.md"
 h="$(head_of "$r")"
-run_in "$r" "$COMMIT" --only -m "docs: a" -- docs/
+run_in "$r" "$BS" commit --only -m "docs: a" -- docs/
 expect_code "--only rejects a directory prefix: exit 2" 2
 expect_eq "--only rejects a directory prefix: nothing committed" "$(head_of "$r")" "$h"
 
-run_in "$r" "$COMMIT" --only -m "docs: a" -- docs/a.md
+run_in "$r" "$BS" commit --only -m "docs: a" -- docs/a.md
 expect_code "--only with an unstaged untracked file: exit 2" 2
 check "--only with an unstaged untracked file: named on stderr" grep -q 'docs/a.md' "$SANDBOX/stderr"
 expect_eq "--only with an unstaged untracked file: nothing committed" "$(head_of "$r")" "$h"
-run_in "$r" "$COMMIT" --only -m "feat: nothing" -- sub/f.txt
+run_in "$r" "$BS" commit --only -m "feat: nothing" -- sub/f.txt
 expect_code "--only with a path matching HEAD: exit 6" 6
 expect_eq "--only with a path matching HEAD: nothing committed" "$(head_of "$r")" "$h"
 expect_eq "--only with a path matching HEAD: user's staged change still staged" "$(git -C "$r" diff --cached --name-only)" "user.txt"
@@ -536,7 +525,7 @@ echo gone > "$r/gone.txt"
 git -C "$r" add gone.txt
 git -C "$r" commit -q --only -m gone -- gone.txt
 git -C "$r" rm -q gone.txt
-run_in "$r" "$COMMIT" --only -m "chore: remove gone" -- gone.txt
+run_in "$r" "$BS" commit --only -m "chore: remove gone" -- gone.txt
 expect_code "--only with a staged deletion: exit 0" 0
 expect_eq "--only with a staged deletion: commits the deletion" "$(git -C "$r" show --name-status --format= HEAD)" "$(printf 'D\tgone.txt')"
 
@@ -544,12 +533,12 @@ e="$(new_repo --empty)"
 echo a > "$e/a.txt"
 echo b > "$e/b.txt"
 git -C "$e" add a.txt b.txt
-run_in "$e" "$COMMIT" --only -m "feat: a" -- a.txt
+run_in "$e" "$BS" commit --only -m "feat: a" -- a.txt
 expect_code "--only on an unborn HEAD: exit 0" 0
 expect_eq "--only on an unborn HEAD: commits only the task file" "$(git -C "$e" show --name-only --format= HEAD)" "a.txt"
 expect_eq "--only on an unborn HEAD: other staged file stays staged" "$(git -C "$e" diff --cached --name-only)" "b.txt"
 
-echo "== bs-plan-state"
+echo "== bs plan state"
 # write_plan <file> <status line> <body>: write a plan file with a Status line and a body
 write_plan() {
   mkdir -p "$(dirname "$1")"
@@ -581,7 +570,7 @@ TASKS_DONE='## Implementation Tasks
 - [x] Task 1.1: done
 - [X] Task 1.2: done'
 r="$(new_repo)"
-run_in "$r" "$PLAN_STATE" active
+run_in "$r" "$BS" plan state active
 expect_code "active: no plans/ dir exits 0" 0
 expect_eq "active: no plans/ dir prints nothing" "$OUT" ""
 write_plan "$r/plans/a-plan.md" '**Status:** In Progress  ' "$TASKS_OPEN"
@@ -592,32 +581,32 @@ write_plan "$r/plans/template.md" '**Status:** Draft' "$TASKS_OPEN"
 write_plan "$r/plans/follow-ups.md" '**Status:** Draft' ""
 write_plan "$r/plans/roadmap.md" '**Status:** Draft' ""
 write_plan "$r/plans/e-plan.md" '**Status:** Draft' 'No tasks yet.'
-run_in "$r" "$PLAN_STATE" active
+run_in "$r" "$BS" plan state active
 expect_eq "active: active plans only, sorted" "$OUT" "$(printf 'plans/a-plan.md\nplans/e-plan.md\nplans/v1.0.0/b-plan.md')"
 mkdir -p "$r/sub"
-run_in "$r/sub" "$PLAN_STATE" active
+run_in "$r/sub" "$BS" plan state active
 expect_eq "active: same repo-root-relative paths from a subdirectory" "$OUT" "$(printf 'plans/a-plan.md\nplans/e-plan.md\nplans/v1.0.0/b-plan.md')"
-run_in "$r" "$PLAN_STATE" plans/a-plan.md
+run_in "$r" "$BS" plan state plans/a-plan.md
 expect_eq "open: first pending phase, counts skip fences and later sections" "$OUT" "open 2 3/5"
-run_in "$r/sub" "$PLAN_STATE" plans/a-plan.md
+run_in "$r/sub" "$BS" plan state plans/a-plan.md
 expect_eq "open: plan path is repo-root-relative from a subdirectory" "$OUT" "open 2 3/5"
-run_in "$r" "$PLAN_STATE" plans/v1.0.0/b-plan.md
+run_in "$r" "$BS" plan state plans/v1.0.0/b-plan.md
 expect_eq "finishing: every task checked" "$OUT" "finishing 2/2"
-run_in "$r" "$PLAN_STATE" plans/c-plan.md
+run_in "$r" "$BS" plan state plans/c-plan.md
 expect_eq "closed: Completed status wins over unchecked tasks" "$OUT" "closed"
-run_in "$r" "$PLAN_STATE" plans/archive/d-plan.md
+run_in "$r" "$BS" plan state plans/archive/d-plan.md
 expect_eq "closed: under plans/archive/" "$OUT" "closed"
-run_in "$r" "$PLAN_STATE" plans/e-plan.md
+run_in "$r" "$BS" plan state plans/e-plan.md
 expect_code "no task boxes: exit 2" 2
-run_in "$r" "$PLAN_STATE" plans/missing-plan.md
+run_in "$r" "$BS" plan state plans/missing-plan.md
 expect_code "missing plan file: exit 2" 2
 printf '# Plan\n\n- [ ] Task 1.1: x\n' > "$r/plans/f-plan.md"
-run_in "$r" "$PLAN_STATE" plans/f-plan.md
+run_in "$r" "$BS" plan state plans/f-plan.md
 expect_code "no Status line: exit 2" 2
-run_in "$r" "$PLAN_STATE"
+run_in "$r" "$BS" plan state
 expect_code "no argument: usage error" 2
 
-echo "== bs-review-state"
+echo "== bs review state"
 r="$(new_repo)"
 PH='*Automated AI review & fix cycle in progress...*'
 # pr_record <state> <isDraft> <fix commits> <body>: writes real gh pr view JSON
@@ -631,7 +620,13 @@ commits += [{"messageHeadline": "fix(plan): address review feedback"}] * fixes
 json.dump({"state": state, "isDraft": draft, "baseRefName": "feat/base", "body": body, "commits": commits, "extra": 1}, open(out, "w"))
 PY
 }
-review_state() { run_in "$r" env PATH="$GH_PATH" "$REVIEW_STATE" "$@"; }
+review_state() {
+  case "${1:-}" in
+    set|get|record|ci) run_in "$r" env PATH="$GH_PATH" "$BS" review "$@" ;;
+    "") run_in "$r" env PATH="$GH_PATH" "$BS" review state ;;
+    *) run_in "$r" env PATH="$GH_PATH" "$BS" review state "$@" ;;
+  esac
+}
 fake_gh_reset
 echo 'no pull requests found for branch "feat/x"' > "$FAKE_GH/pr-view.err"
 review_state feat/x
@@ -692,7 +687,7 @@ expect_eq "draft without placeholder or Gate: draft" "$OUT" "draft feat/base"
 review_state
 expect_code "no branch: usage error" 2
 
-echo "== bs-review-state set"
+echo "== bs review set"
 printf '### Findings\n- High: none\n<details>probes</details>\n' > "$SANDBOX/report.md"
 pr_record OPEN true 0 "$(printf '## Summary\nDid things.\n\n## Review Status: %s\n\n## Tail\nkept' "$PH")"
 review_state set feat/x PASSED "2 passes" "$SANDBOX/report.md"
@@ -727,7 +722,7 @@ expect_code "set: gh pr edit failure: exit 3" 3
 mkdir -p "$SANDBOX/rs-tmp"
 printf '### Findings\n- Mentioned BLOCKED_BY_CI in probe output\n' > "$SANDBOX/report-ci-prose.md"
 pr_record OPEN true 0 "$(printf '## Review Status\n\n%s\n' "$PH")"
-run_in "$r" env PATH="$GH_PATH" TMPDIR="$SANDBOX/rs-tmp" "$REVIEW_STATE" set feat/x PASSED "1 pass" "$SANDBOX/report-ci-prose.md"
+run_in "$r" env PATH="$GH_PATH" TMPDIR="$SANDBOX/rs-tmp" "$BS" review set feat/x PASSED "1 pass" "$SANDBOX/report-ci-prose.md"
 expect_code "set: separate-line placeholder + prose BLOCKED_BY_CI: exit 0" 0
 expect_eq "set: prose BLOCKED_BY_CI still reads back PASSED" "$OUT" "gated:PASSED feat/base"
 expect_eq "set: separate-line placeholder does not duplicate Review Status heading" "$(grep -c '^## Review Status' "$FAKE_GH/pr-edit.body")" "1"
@@ -743,7 +738,7 @@ expect_eq "set: placeholder under another heading gets its own Review Status hea
 check "set: new heading follows the other heading" \
   sh -c 'sed -n "/^## Checklist/,\$p" "$1" | grep -qx "## Review Status"' _ "$FAKE_GH/pr-edit.body"
 
-echo "== bs-review-state record & get"
+echo "== bs review record & get"
 pr_record OPEN true 0 "## Summary\nDid things.\n\n## Review Status: $PH"
 review_state get feat/x
 expect_code "get without state block: exit 0" 0
@@ -836,12 +831,12 @@ expect_code "get without branch: usage exit 2" 2
 PYTHON3_BIN="$(command -v python3)"
 empty_bin="$SANDBOX/empty-bin"
 mkdir -p "$empty_bin"
-run_in "$r" env PATH="$empty_bin" "$PYTHON3_BIN" "$REVIEW_STATE" feat/x
+run_in "$r" env PATH="$empty_bin" "$PYTHON3_BIN" "$BS" review state feat/x
 expect_code "missing gh on PATH: exit 3" 3
 expect_next "missing gh on PATH: next retries once" "retry once"
 check "missing gh on PATH: no traceback" check_not grep -q 'Traceback' "$SANDBOX/stderr"
 
-echo "== bs-plan-branch"
+echo "== bs plan branch"
 # Origin with main, a release branch, and committed plans; the clone is what the script runs in.
 origin="$SANDBOX/plan-origin.git"
 git init -q --bare "$origin"
@@ -863,7 +858,7 @@ git -C "$r" checkout -q main
 pb_field() { printf '%s\n' "$OUT" | sed -n "s/^$1=//p"; }
 plan_branch() { # plan_branch <plan-file>: run from the repo, capturing stdout and exit code
   set +e
-  OUT="$(cd "$r" && "$PLAN_BRANCH" "$@" 2>"$SANDBOX/stderr")"
+  OUT="$(cd "$r" && "$BS" plan branch "$@" 2>"$SANDBOX/stderr")"
   CODE=$?
   set -e
 }
@@ -969,7 +964,7 @@ plan_branch plans/hook-plan.md
 expect_code "commit hook fails: exit 5" 5
 check "commit hook fails: hook error on stderr" grep -q 'biome: not found' "$SANDBOX/stderr"
 expect_next "commit hook fails with a missing tool: next action installs dependencies" "install the project's locked dependencies"
-expect_eq "commit hook fails: bs-commit's own next line is not passed through" "$(grep -c '^next: ' "$SANDBOX/stderr")" "1"
+expect_eq "commit hook fails: bs commit's own next line is not passed through" "$(grep -c '^next: ' "$SANDBOX/stderr")" "1"
 expect_eq "commit hook fails: header edit rolled back, tree clean" "$(git -C "$r" status --porcelain)" ""
 rm "$r/.git/hooks/pre-commit"
 plan_branch plans/hook-plan.md
@@ -994,48 +989,48 @@ expect_eq "re-run after a failed header push: nothing new committed" "$(pb_field
 expect_eq "re-run after a failed header push: header commit pushed" \
   "$(git -C "$r" rev-parse origin/feat/push)" "$(git -C "$r" rev-parse feat/push)"
 
-echo "== bs-worktree"
+echo "== bs worktree"
 r="$(new_repo)"
 first="$(git -C "$r" rev-parse HEAD)"
 echo two > "$r/two.txt"; git -C "$r" add two.txt; git -C "$r" commit -q -m two
-run_in "$r" "$WORKTREE" add HEAD~1 base
+run_in "$r" "$BS" worktree add HEAD~1 base
 expect_code "add: exit 0" 0
 wt="$OUT"
 expect_eq "add: worktree is at <ref>" "$(git -C "$wt" rev-parse HEAD)" "$first"
 check "add: worktree is outside the repo" test "${wt#"$r"/}" = "$wt"
 check "add: label in the directory name" test "$(basename "$wt" | cut -d. -f1)" = bs-base
 check "add: detached HEAD" test -z "$(git -C "$wt" symbolic-ref -q HEAD || true)"
-run_in "$r" "$WORKTREE" add no-such-ref
+run_in "$r" "$BS" worktree add no-such-ref
 expect_code "add: unknown ref: exit 2" 2
-run_in "$r" "$WORKTREE" add HEAD ../x
+run_in "$r" "$BS" worktree add HEAD ../x
 expect_code "add: label with a path: exit 2" 2
-run_in "$r" "$WORKTREE" remove "$r"
+run_in "$r" "$BS" worktree remove "$r"
 expect_code "remove refuses the main checkout: exit 2" 2
 plain="$(mktemp -d "$SANDBOX/plain-dir.XXXXXX")"
-run_in "$r" "$WORKTREE" remove "$plain"
+run_in "$r" "$BS" worktree remove "$plain"
 expect_code "remove refuses a plain directory: exit 2" 2
 check "remove refusal leaves the plain directory" test -d "$plain"
 other="$(new_repo)"
-other_wt="$(cd "$other" && "$WORKTREE" add HEAD)"
-run_in "$r" "$WORKTREE" remove "$other_wt"
+other_wt="$(cd "$other" && "$BS" worktree add HEAD)"
+run_in "$r" "$BS" worktree remove "$other_wt"
 expect_code "remove refuses another repo's worktree: exit 2" 2
 check "remove refusal leaves the other worktree" test -d "$other_wt"
-(cd "$other" && "$WORKTREE" remove "$other_wt")
-run_in "$r" "$WORKTREE" remove "$wt"
+(cd "$other" && "$BS" worktree remove "$other_wt")
+run_in "$r" "$BS" worktree remove "$wt"
 expect_code "remove: exit 0" 0
 check "remove: worktree deleted" test ! -e "$wt"
 check "remove: worktree unregistered" test -z "$(git -C "$r" worktree list --porcelain | grep -F "$wt" || true)"
 mkdir -p "$SANDBOX/wt-tmp"
 rm -rf "$r/.git/worktrees"; touch "$r/.git/worktrees"  # git cannot register the new worktree
-run_in "$r" env TMPDIR="$SANDBOX/wt-tmp" "$WORKTREE" add HEAD
+run_in "$r" env TMPDIR="$SANDBOX/wt-tmp" "$BS" worktree add HEAD
 expect_code "add: git worktree add fails: exit 3" 3
 check "add failure: git's error is passed through" test -s "$SANDBOX/stderr"
 check "add failure: temp directory removed" test -z "$(ls -A "$SANDBOX/wt-tmp")"
 rm "$r/.git/worktrees"
 
-echo "== bs-pr-ci"
+echo "== bs pr ci"
 export BS_PR_CI_POLL_INTERVAL=0 BS_PR_CI_POLL_LIMIT=3
-pr_ci() { run_in "$r" env PATH="$GH_PATH" "$PR_CI" "$@"; }
+pr_ci() { run_in "$r" env PATH="$GH_PATH" "$BS" pr ci "$@"; }
 no_checks() { echo "no checks reported on the 'feat/x' branch" > "$FAKE_GH/$1.out"; echo 1 > "$FAKE_GH/$1.rc"; }
 r="$(new_repo)"
 mkdir -p "$r/.github/workflows"; echo 'name: CI' > "$r/.github/workflows/ci.yml"
@@ -1098,7 +1093,7 @@ expect_eq "no workflows dir: one call, no retries" "$(gh_calls 'pr checks')" "1"
 pr_ci
 expect_code "no branch: usage error" 2
 
-echo "== bs-review-state ci"
+echo "== bs review ci"
 r="$(new_repo)"
 mkdir -p "$r/.github/workflows"; echo 'name: CI' > "$r/.github/workflows/ci.yml"
 git -C "$r" add .github; git -C "$r" commit -q -m ci
@@ -1138,7 +1133,7 @@ expect_eq "ci conflict: BLOCKED_BY_CI" "$(printf '%s\n' "$OUT" | head -n 1)" "BL
 expect_eq "ci conflict: Gate line names the base" "$(ci_gate)" "**Gate:** BLOCKED_BY_CI (Pass 1; merge conflict with feat/base)"
 r_nowf="$(new_repo)"
 ci_record; no_checks pr-checks
-run_in "$r_nowf" env PATH="$GH_PATH" "$REVIEW_STATE" ci feat/x "Pass 1"
+run_in "$r_nowf" env PATH="$GH_PATH" "$BS" review ci feat/x "Pass 1"
 expect_eq "ci none-configured: PASSED" "$(printf '%s\n' "$OUT" | head -n 1)" "PASSED none-configured"
 expect_eq "ci none-configured: Gate line" "$(ci_gate)" "**Gate:** PASSED (Pass 1; CI: none configured)"
 ci_record; echo "HTTP 502: bad gateway" > "$FAKE_GH/pr-checks.out"; echo 1 > "$FAKE_GH/pr-checks.rc"
@@ -1158,20 +1153,18 @@ review_state ci feat/x
 expect_code "ci without passes: usage error" 2
 expect_next "ci usage error: next action fixes the call" "fix the call"
 
-# Missing sibling bs-pr-ci binary must map to BLOCKED_BY_CI error (never a traceback).
-solo_dir="$SANDBOX/solo-rs"
-mkdir -p "$solo_dir"
-cp "$REVIEW_STATE" "$solo_dir/bs-review-state.py"
-chmod +x "$solo_dir/bs-review-state.py"
+# Missing gh executable during `bs review ci` must map to exit 3 without a traceback.
 ci_record
-run_in "$r" env PATH="$GH_PATH" "$solo_dir/bs-review-state.py" ci feat/x "Pass 1"
-expect_code "ci missing bs-pr-ci: exit 0" 0
-expect_eq "ci missing bs-pr-ci: BLOCKED_BY_CI error" "$(printf '%s\n' "$OUT" | head -n 1)" "BLOCKED_BY_CI error"
-check "ci missing bs-pr-ci: no traceback" check_not grep -q 'Traceback' "$SANDBOX/stderr"
+empty_ci_bin="$SANDBOX/empty-ci-bin"
+mkdir -p "$empty_ci_bin"
+ln -s "$(command -v git)" "$empty_ci_bin/git"
+run_in "$r" env PATH="$empty_ci_bin" "$PYTHON3_BIN" "$BS" review ci feat/x "Pass 1"
+expect_code "ci missing gh: exit 3" 3
+check "ci missing gh: no traceback" check_not grep -q 'Traceback' "$SANDBOX/stderr"
 
-echo "== bs-diff-target"
+echo "== bs diff target"
 EMPTY_TREE="$(git hash-object -t tree /dev/null)"
-diff_target() { run_in "$1" env PATH="$GH_PATH" "$DIFF_TARGET" "${@:2}"; }
+diff_target() { run_in "$1" env PATH="$GH_PATH" "$BS" diff target "${@:2}"; }
 field() { printf '%s\n' "$OUT" | sed -n "s/^$1 //p"; } # field <KEY>: value(s) of KEY lines in $OUT
 r="$(new_repo)"
 git -C "$r" branch -q -M main
@@ -1237,7 +1230,7 @@ expect_eq "range target: diff as given" "$(field DIFF)" "git diff main~1...feat/
 diff_target "$r" no-such-branch
 expect_code "unknown branch target: exit 2" 2
 # Linked worktree (e.g. a T3 Code thread) whose local main is stale: origin/main moved on, and
-# the task branch starts from origin/main, as /bs-loop creates it. Reviewing against the remote
+# the task branch starts from origin/main, as /bs-run loop creates it. Reviewing against the remote
 # base shows only the task's change; the stale local main would add the upstream commit too.
 up_tree="$(printf '100644 blob %s\tupstream.txt\n' "$(echo up | git -C "$r" hash-object -w --stdin)" |
   cat - <(git -C "$r" ls-tree main) | git -C "$r" mktree)"
@@ -1259,10 +1252,10 @@ git -C "$r" worktree remove --force "$wt"
 e="$(new_repo --empty)"
 diff_target "$e"
 expect_code "unborn HEAD: exit 2" 2
-OUT="$(cd "$SANDBOX/plain" && "$DIFF_TARGET" 2>/dev/null)" && CODE=0 || CODE=$?
+OUT="$(cd "$SANDBOX/plain" && "$BS" diff target 2>/dev/null)" && CODE=0 || CODE=$?
 expect_code "not a repo: exit 2" 2
 
-echo "== bs-diff-target PR"
+echo "== bs diff target PR"
 origin="$SANDBOX/origin.git"
 git init -q --bare "$origin"
 r="$(new_repo)"
@@ -1286,10 +1279,10 @@ expect_eq "PR: worktree HEAD is the PR head" "$(git -C "$wt" rev-parse HEAD)" "$
 check "PR: worktree is outside the repo" test "${wt#"$r"/}" = "$wt"
 check "PR: PR ref fetched" git -C "$r" rev-parse -q --verify refs/bs-review/pr-7
 check "PR: gh asked for base and head" grep -q '^pr view 7 --json baseRefName,headRefOid' "$FAKE_GH/calls"
-run_in "$r" "$DIFF_TARGET" cleanup "$r" 7
+run_in "$r" "$BS" diff cleanup "$r" 7
 expect_code "cleanup refuses the main checkout: exit 2" 2
 check "cleanup refusal leaves the worktree" test -d "$wt"
-run_in "$r" "$DIFF_TARGET" cleanup "$wt" 7
+run_in "$r" "$BS" diff cleanup "$wt" 7
 expect_code "cleanup: exit 0" 0
 check_not_dir() { [ ! -e "$1" ]; }
 check "cleanup: worktree removed" check_not_dir "$wt"
@@ -1298,9 +1291,9 @@ check "cleanup: PR ref deleted" test -z "$(git -C "$r" rev-parse -q --verify ref
 fake_gh_reset; printf '{"baseRefName":"main","headRefOid":"%s"}\n' "$pr_sha" > "$FAKE_GH/pr-view.json"
 diff_target "$r" https://github.com/o/r/pull/7/files
 expect_eq "PR URL: number parsed" "$(field PR)" "7"
-run_in "$r" "$DIFF_TARGET" cleanup "$(field WORKDIR)" 7
+run_in "$r" "$BS" diff cleanup "$(field WORKDIR)" 7
 
-echo "== bs-plan-state drift"
+echo "== bs plan drift"
 d_repo="$(new_repo)"
 git -C "$d_repo" branch -q -M main
 mkdir -p "$d_repo/plans/v1.0.0" "$d_repo/plans/archive"
@@ -1336,11 +1329,11 @@ git -C "$d_repo" add plans
 GIT_AUTHOR_DATE="2026-11-15T12:00:00Z" GIT_COMMITTER_DATE="2026-11-15T12:00:00Z" \
   git -C "$d_repo" commit -q -m "docs: add plans and roadmap"
 git -C "$d_repo" update-ref refs/remotes/origin/main HEAD
-run_in "$d_repo" "$PLAN_STATE" drift plans/v1.0.0/target-plan.md main
+run_in "$d_repo" "$BS" plan drift plans/v1.0.0/target-plan.md main
 expect_code "drift: exit 0" 0
 expect_eq "drift: reports only newer related plans (ignores older, Notes mention, own slug, substring)" \
   "$OUT" "$(printf 'beta 2026-11-20\ndelta 2026-11-21\ngamma 2026-11-22')"
-run_in "$d_repo" "$PLAN_STATE" drift plans/v1.0.0/none-plan.md main
+run_in "$d_repo" "$BS" plan drift plans/v1.0.0/none-plan.md main
 expect_code "drift Related None: exit 0" 0
 expect_eq "drift Related None: empty output" "$OUT" ""
 cat > "$d_repo/plans/v1.0.0/uncommitted-plan.md" <<'EOF'
@@ -1351,17 +1344,17 @@ cat > "$d_repo/plans/v1.0.0/uncommitted-plan.md" <<'EOF'
 ### Phase 1: One
 - [ ] Task 1.1
 EOF
-run_in "$d_repo" "$PLAN_STATE" drift plans/v1.0.0/uncommitted-plan.md main
+run_in "$d_repo" "$BS" plan drift plans/v1.0.0/uncommitted-plan.md main
 expect_code "drift plan not yet on base: exit 0" 0
 expect_eq "drift plan not yet on base: empty output" "$OUT" ""
 rm "$d_repo/plans/v1.0.0/uncommitted-plan.md"
-run_in "$d_repo" "$PLAN_STATE" drift plans/v1.0.0/target-plan.md no-such-branch
+run_in "$d_repo" "$BS" plan drift plans/v1.0.0/target-plan.md no-such-branch
 expect_code "drift unknown base: exit 2" 2
 
-echo "== bs-resolve-role"
+echo "== bs role resolve"
 resolve_role() {
   set +e
-  OUT="$("$RESOLVE_ROLE" "$@" 2>"$SANDBOX/stderr")"
+  OUT="$("$BS" role resolve "$@" 2>"$SANDBOX/stderr")"
   CODE=$?
   set -e
 }
@@ -1519,43 +1512,43 @@ resolve_role --host pi --role reviewer --reviewer pi --reachable claude
 expect_code "explicit unreachable pi reviewer: exit 3" 3
 expect_next "explicit unreachable pi reviewer: next stops" "unavailable via delegate_task"
 
-echo "== bs-gate-run"
+echo "== bs gate run"
 g_repo="$(new_repo)"
 g_tmp="$SANDBOX/gate-tmp"
 mkdir -p "$g_tmp"
 gate_log() { printf '%s\n' "$OUT" | sed -n 's/.*log=//p'; }
 
-run_in "$g_repo" env TMPDIR="$g_tmp" "$GATE_RUN" -- true
+run_in "$g_repo" env TMPDIR="$g_tmp" "$BS" gate run -- true
 expect_code "gate-run pass: exit 0" 0
 check "gate-run pass: prints exit=0 secs= log=" sh -c 'printf "%s\n" "$1" | grep -qE "^exit=0 secs=[0-9]+ log="' _ "$OUT"
 expect_eq "gate-run pass: empty stderr" "$(cat "$SANDBOX/stderr")" ""
 gl="$(gate_log)"
 check "gate-run pass: log file created with exit footer" grep -qE '^exit=0 secs=[0-9]+$' "$gl"
 
-run_in "$g_repo" env TMPDIR="$g_tmp" "$GATE_RUN" -- sh -c 'echo out-line; echo err-line >&2; exit 7'
+run_in "$g_repo" env TMPDIR="$g_tmp" "$BS" gate run -- sh -c 'echo out-line; echo err-line >&2; exit 7'
 expect_code "gate-run fail: preserves command exit code 7" 7
 check "gate-run fail: prints exit=7 summary" sh -c 'printf "%s\n" "$1" | grep -qE "^exit=7 secs=[0-9]+ log="' _ "$OUT"
 check "gate-run fail: stderr gets stdout+stderr tail" sh -c 'grep -q out-line "$1" && grep -q err-line "$1"' _ "$SANDBOX/stderr"
 gl="$(gate_log)"
 check "gate-run fail: log has full output and exit=7 footer" sh -c 'grep -q out-line "$1" && grep -q err-line "$1" && grep -qE "^exit=7 secs=[0-9]+$" "$1"' _ "$gl"
 
-run_in "$g_repo" env TMPDIR="$g_tmp" "$GATE_RUN" -c 'echo one && echo two'
+run_in "$g_repo" env TMPDIR="$g_tmp" "$BS" gate run -c 'echo one && echo two'
 expect_code "gate-run -c compound pass: exit 0" 0
 gl="$(gate_log)"
 check "gate-run -c compound pass: log captures both halves" sh -c 'grep -qx one "$1" && grep -qx two "$1"' _ "$gl"
 
-run_in "$g_repo" env TMPDIR="$g_tmp" "$GATE_RUN" -c 'echo before && exit 4'
+run_in "$g_repo" env TMPDIR="$g_tmp" "$BS" gate run -c 'echo before && exit 4'
 expect_code "gate-run -c compound fail: exit 4" 4
 check "gate-run -c compound fail: stderr has output" grep -q before "$SANDBOX/stderr"
 
-run_in "$g_repo" env TMPDIR="$g_tmp" "$GATE_RUN"
+run_in "$g_repo" env TMPDIR="$g_tmp" "$BS" gate run
 expect_code "gate-run no args: usage exit 2" 2
 expect_next "gate-run no args: next fixes call" "fix the call"
 
-run_in "$g_repo" env TMPDIR="$g_tmp" "$GATE_RUN" -c ""
+run_in "$g_repo" env TMPDIR="$g_tmp" "$BS" gate run -c ""
 expect_code "gate-run empty -c: usage exit 2" 2
 
-echo "== bs-check-review"
+echo "== bs review check"
 cr_repo="$(new_repo)"
 git -C "$cr_repo" branch -q -M main
 mkdir -p "$cr_repo/src"
@@ -1594,7 +1587,7 @@ None.
 
 LGTM
 EOF
-run_in "$cr_repo" "$CHECK_REVIEW" --pass 1 --base origin/main "$cr_dir/p1-clean.md"
+run_in "$cr_repo" "$BS" review check --pass 1 --base origin/main "$cr_dir/p1-clean.md"
 expect_code "check-review p1 clean: exit 0" 0
 expect_eq "check-review p1 clean: SUMMARY clean" "$(rfield SUMMARY)" "clean"
 expect_eq "check-review p1 clean: LGTM true" "$(rfield LGTM)" "true"
@@ -1620,7 +1613,7 @@ cat > "$cr_dir/p1-triage.md" <<'EOF'
 ### Verification Probes Run
 - probe 1 -> reproduced
 EOF
-run_in "$cr_repo" "$CHECK_REVIEW" --pass 1 --base origin/main "$cr_dir/p1-triage.md"
+run_in "$cr_repo" "$BS" review check --pass 1 --base origin/main "$cr_dir/p1-triage.md"
 expect_code "check-review p1 triage: exit 0" 0
 expect_eq "check-review p1 triage: SUMMARY needs-triage" "$(rfield SUMMARY)" "needs-triage"
 expect_eq "check-review p1 triage: HIGH 1" "$(rfield HIGH)" "1"
@@ -1652,7 +1645,7 @@ cat > "$cr_dir/p1-preexisting-only.md" <<'EOF'
 ### Verification Probes Run
 - probe 1 -> reproduced on base
 EOF
-run_in "$cr_repo" "$CHECK_REVIEW" --pass 1 --base origin/main "$cr_dir/p1-preexisting-only.md"
+run_in "$cr_repo" "$BS" review check --pass 1 --base origin/main "$cr_dir/p1-preexisting-only.md"
 expect_code "check-review p1 pre-existing only: exit 0" 0
 expect_eq "check-review p1 pre-existing only: SUMMARY clean" "$(rfield SUMMARY)" "clean"
 expect_eq "check-review p1 pre-existing only: DECISION_COUNT 0" "$(rfield DECISION_COUNT)" "0"
@@ -1665,7 +1658,7 @@ cat > "$cr_dir/p1-missing.md" <<'EOF'
 ### Medium
 - None
 EOF
-run_in "$cr_repo" "$CHECK_REVIEW" --pass 1 --base origin/main "$cr_dir/p1-missing.md"
+run_in "$cr_repo" "$BS" review check --pass 1 --base origin/main "$cr_dir/p1-missing.md"
 expect_code "check-review missing sections: exit 4" 4
 expect_next "check-review missing sections: next reads child thread" "t3_thread_read"
 
@@ -1681,7 +1674,7 @@ cat > "$cr_dir/p2-blocked.md" <<'EOF'
 
 LGTM
 EOF
-run_in "$cr_repo" "$CHECK_REVIEW" --pass 2 --base origin/main --fix-shas "$cr_fix_sha" "$cr_dir/p2-blocked.md"
+run_in "$cr_repo" "$BS" review check --pass 2 --base origin/main --fix-shas "$cr_fix_sha" "$cr_dir/p2-blocked.md"
 expect_code "check-review p2 blocked: exit 0" 0
 expect_eq "check-review p2 blocked: SUMMARY blocked despite trailing LGTM" "$(rfield SUMMARY)" "blocked"
 expect_eq "check-review p2 blocked: UNRESOLVED 1" "$(rfield UNRESOLVED)" "1"
@@ -1701,7 +1694,7 @@ cat > "$cr_dir/p2-missed.md" <<'EOF'
 
 LGTM
 EOF
-run_in "$cr_repo" "$CHECK_REVIEW" --pass 2 --base origin/main --fix-shas none "$cr_dir/p2-missed.md"
+run_in "$cr_repo" "$BS" review check --pass 2 --base origin/main --fix-shas none "$cr_dir/p2-missed.md"
 expect_code "check-review p2 missed pre-existing: exit 0" 0
 expect_eq "check-review p2 missed pre-existing: SUMMARY clean" "$(rfield SUMMARY)" "clean"
 expect_eq "check-review p2 missed pre-existing: MISSED 1" "$(rfield MISSED)" "1"
@@ -1723,7 +1716,7 @@ cat > "$cr_dir/p2-missed-owned.md" <<'EOF'
 
 LGTM
 EOF
-run_in "$cr_repo" "$CHECK_REVIEW" --pass 2 --base origin/main --fix-shas none "$cr_dir/p2-missed-owned.md"
+run_in "$cr_repo" "$BS" review check --pass 2 --base origin/main --fix-shas none "$cr_dir/p2-missed-owned.md"
 expect_code "check-review p2 missed owned: exit 0" 0
 expect_eq "check-review p2 missed owned: SUMMARY missed" "$(rfield SUMMARY)" "missed"
 expect_eq "check-review p2 missed owned: MISSED 1" "$(rfield MISSED)" "1"
@@ -1747,7 +1740,7 @@ cat > "$cr_dir/p1-overlap.md" <<'EOF'
 ### Verification Probes Run
 - probe -> reproduced
 EOF
-run_in "$cr_repo" "$CHECK_REVIEW" --pass 1 --base origin/main "$cr_dir/p1-overlap.md"
+run_in "$cr_repo" "$BS" review check --pass 1 --base origin/main "$cr_dir/p1-overlap.md"
 expect_code "check-review p1 decision+pre-existing overlap: exit 0" 0
 expect_eq "check-review p1 overlap: SUMMARY needs-triage" "$(rfield SUMMARY)" "needs-triage"
 expect_eq "check-review p1 overlap: DECISION_COUNT 2" "$(rfield DECISION_COUNT)" "2"
@@ -1766,7 +1759,7 @@ cat > "$cr_dir/p2-unresolved-preexisting.md" <<'EOF'
 ### Verification Probes Run
 - probe -> failed
 EOF
-run_in "$cr_repo" "$CHECK_REVIEW" --pass 2 --base origin/main --fix-shas "$cr_fix_sha" "$cr_dir/p2-unresolved-preexisting.md"
+run_in "$cr_repo" "$BS" review check --pass 2 --base origin/main --fix-shas "$cr_fix_sha" "$cr_dir/p2-unresolved-preexisting.md"
 expect_code "check-review p2 unresolved with (pre-existing): exit 0" 0
 expect_eq "check-review p2 unresolved with (pre-existing): SUMMARY blocked" "$(rfield SUMMARY)" "blocked"
 expect_eq "check-review p2 unresolved with (pre-existing): PRE_EXISTING_COUNT 0" "$(rfield PRE_EXISTING_COUNT)" "0"
@@ -1794,7 +1787,7 @@ None found.
 
 **LGTM**
 EOF
-run_in "$cr_repo" "$CHECK_REVIEW" --pass 1 --base origin/main "$cr_dir/p1-fmt.md"
+run_in "$cr_repo" "$BS" review check --pass 1 --base origin/main "$cr_dir/p1-fmt.md"
 expect_code "check-review p1 formatting edge cases: exit 0" 0
 expect_eq "check-review p1 formatting edge cases: SUMMARY clean" "$(rfield SUMMARY)" "clean"
 expect_eq "check-review p1 formatting edge cases: LGTM true" "$(rfield LGTM)" "true"
@@ -1819,7 +1812,7 @@ None
 ### Verification Probes Run
 - ok
 EOF
-run_in "$cr_repo" "$CHECK_REVIEW" --pass 1 --base origin/main "$cr_dir/p1-backtick-base.md"
+run_in "$cr_repo" "$BS" review check --pass 1 --base origin/main "$cr_dir/p1-backtick-base.md"
 expect_eq "check-review backticked basename: flags SUSPECT_OWNED" "$(rfield SUSPECT_OWNED_COUNT)" "1"
 
 # Pass 3+ scopes SUSPECT_OWNED to --fix-shas (does not re-flag files only touched in earlier commits).
@@ -1842,7 +1835,7 @@ cat > "$cr_dir/p3-scope.md" <<'EOF'
 
 LGTM
 EOF
-run_in "$cr_repo" "$CHECK_REVIEW" --pass 3 --base origin/main --fix-shas "$cr_fix2_sha" "$cr_dir/p3-scope.md"
+run_in "$cr_repo" "$BS" review check --pass 3 --base origin/main --fix-shas "$cr_fix2_sha" "$cr_dir/p3-scope.md"
 expect_code "check-review p3 scoped to fix2: exit 0" 0
 expect_eq "check-review p3 ignores earlier-diff file" "$(rfield SUSPECT_OWNED_COUNT)" "0"
 expect_eq "check-review p3 clean" "$(rfield SUMMARY)" "clean"
@@ -1862,23 +1855,23 @@ cat > "$cr_dir/p3-hit.md" <<'EOF'
 
 LGTM
 EOF
-run_in "$cr_repo" "$CHECK_REVIEW" --pass 3 --base origin/main --fix-shas "$cr_fix2_sha" "$cr_dir/p3-hit.md"
+run_in "$cr_repo" "$BS" review check --pass 3 --base origin/main --fix-shas "$cr_fix2_sha" "$cr_dir/p3-hit.md"
 expect_eq "check-review p3 flags fix2 file" "$(rfield SUSPECT_OWNED_COUNT)" "1"
 expect_eq "check-review p3 needs-triage" "$(rfield SUMMARY)" "needs-triage"
 
 # Usage / bad ref errors
-run_in "$cr_repo" "$CHECK_REVIEW" --pass 1 --base no-such-ref "$cr_dir/p1-clean.md"
+run_in "$cr_repo" "$BS" review check --pass 1 --base no-such-ref "$cr_dir/p1-clean.md"
 expect_code "check-review unknown base: exit 2" 2
-run_in "$cr_repo" "$CHECK_REVIEW" --pass 2 --base "$cr_fix_base" --fix-shas badsha "$cr_dir/p2-missed.md"
+run_in "$cr_repo" "$BS" review check --pass 2 --base "$cr_fix_base" --fix-shas badsha "$cr_dir/p2-missed.md"
 expect_code "check-review unknown fix sha: exit 2" 2
 
 # Missing git on PATH must exit 2 with a next: line (never an unhandled traceback).
-run_in "$cr_repo" env PATH="$empty_bin" "$PYTHON3_BIN" "$CHECK_REVIEW" --pass 1 --base origin/main "$cr_dir/p1-clean.md"
+run_in "$cr_repo" env PATH="$empty_bin" "$PYTHON3_BIN" "$BS" review check --pass 1 --base origin/main "$cr_dir/p1-clean.md"
 expect_code "check-review missing git on PATH: exit 2" 2
 expect_next "check-review missing git on PATH: next fixes call" "fix the call"
 check "check-review missing git on PATH: no traceback" check_not grep -q 'Traceback' "$SANDBOX/stderr"
 
-echo "== bs-verify-commits"
+echo "== bs verify commits"
 v_repo="$(new_repo)"
 git -C "$v_repo" branch -q -M main
 git -C "$v_repo" update-ref refs/remotes/origin/main HEAD
@@ -1888,17 +1881,17 @@ git -C "$v_repo" add app.js
 git -C "$v_repo" commit -q -m "feat: add app"
 c1="$(git -C "$v_repo" rev-parse --short HEAD)"
 
-run_in "$v_repo" "$VERIFY_COMMITS" --branch feat/other --base main --role implementer --gate-line "Full gate: exit 0 @ $c1 (10s)"
+run_in "$v_repo" "$BS" verify commits --branch feat/other --base main --role implementer --gate-line "Full gate: exit 0 @ $c1 (10s)"
 expect_code "verify wrong branch: exit 4" 4
 expect_next "verify wrong branch: next stops" "branch mismatch"
 
 echo dirty > "$v_repo/dirty.txt"
-run_in "$v_repo" "$VERIFY_COMMITS" --branch feat/test-verify --base main --role implementer --gate-line "Full gate: exit 0 @ $c1 (10s)"
+run_in "$v_repo" "$BS" verify commits --branch feat/test-verify --base main --role implementer --gate-line "Full gate: exit 0 @ $c1 (10s)"
 expect_code "verify dirty tree: exit 5" 5
 expect_next "verify dirty tree: mentions Interrupted worker" "Interrupted worker"
 rm "$v_repo/dirty.txt"
 
-run_in "$v_repo" "$VERIFY_COMMITS" --branch feat/test-verify --base main --role implementer \
+run_in "$v_repo" "$BS" verify commits --branch feat/test-verify --base main --role implementer \
   --gate-line "Full gate: exit 0 @ $c1 (289s) (format 1s, check 11s)"
 expect_code "verify matching Full gate with trailing notes: exit 0" 0
 expect_eq "verify matching Full gate: lint-and-tests" "$(rfield GATE)" "lint-and-tests"
@@ -1906,18 +1899,18 @@ expect_eq "verify matching Full gate: reason" "$(rfield REASON)" "full-gate-veri
 expect_eq "verify matching Full gate: files" "$(rfield FILES)" "app.js"
 expect_eq "verify matching Full gate: commit count" "$(rfield COMMIT_COUNT)" "1"
 
-run_in "$v_repo" "$VERIFY_COMMITS" --branch feat/test-verify --base main --role implementer \
+run_in "$v_repo" "$BS" verify commits --branch feat/test-verify --base main --role implementer \
   --gate-line "Full gate: exit 0 @ $c1 (10s)" --unconfirmed
 expect_code "verify --unconfirmed: exit 0" 0
 expect_eq "verify --unconfirmed: forces full-gate" "$(rfield GATE)" "full-gate"
 expect_eq "verify --unconfirmed: reason" "$(rfield REASON)" "unconfirmed"
 
-run_in "$v_repo" "$VERIFY_COMMITS" --branch feat/test-verify --base main --role implementer \
+run_in "$v_repo" "$BS" verify commits --branch feat/test-verify --base main --role implementer \
   --gate-line "Full gate: exit 0 @ 0000000 (10s)"
 expect_eq "verify wrong SHA: forces full-gate" "$(rfield GATE)" "full-gate"
 expect_eq "verify wrong SHA: reason" "$(rfield REASON)" "sha-mismatch"
 
-run_in "$v_repo" "$VERIFY_COMMITS" --branch feat/test-verify --base main --role implementer \
+run_in "$v_repo" "$BS" verify commits --branch feat/test-verify --base main --role implementer \
   --gate-line "Docs gate: exit 0 @ $c1 (5s)"
 expect_eq "verify Docs gate on implementer: forces full-gate" "$(rfield GATE)" "full-gate"
 expect_eq "verify Docs gate on implementer: reason" "$(rfield REASON)" "docs-gate-not-fixer"
@@ -1931,14 +1924,14 @@ git -C "$v_repo" add CHANGELOG.md docs/guide.md
 git -C "$v_repo" commit -q -m "fix: address review feedback"
 c2="$(git -C "$v_repo" rev-parse --short HEAD)"
 
-run_in "$v_repo" "$VERIFY_COMMITS" --branch feat/test-verify --base main --role fixer \
+run_in "$v_repo" "$BS" verify commits --branch feat/test-verify --base main --role fixer \
   --since "$pre_fix" --gate-line "Docs gate: exit 0 @ $c2 (12s)"
 expect_code "verify fixer Docs gate on docs-only commit: exit 0" 0
 expect_eq "verify fixer Docs gate: lint-only" "$(rfield GATE)" "lint-only"
 expect_eq "verify fixer Docs gate: reason" "$(rfield REASON)" "docs-gate-verified"
 expect_eq "verify fixer Docs gate: files scoped to --since" "$(rfield FILES)" "CHANGELOG.md,docs/guide.md"
 
-run_in "$v_repo" "$VERIFY_COMMITS" --branch feat/test-verify --base main --role fixer \
+run_in "$v_repo" "$BS" verify commits --branch feat/test-verify --base main --role fixer \
   --gate-line "Docs gate: exit 0 @ $c2 (12s)"
 expect_eq "verify fixer Docs gate without --since on >1 commit branch: full-gate" "$(rfield GATE)" "full-gate"
 expect_eq "verify fixer Docs gate without --since: reason" "$(rfield REASON)" "docs-gate-needs-since"
@@ -1950,12 +1943,12 @@ git -C "$v_repo" add app.js
 git -C "$v_repo" commit -q -m "fix: code change"
 c3="$(git -C "$v_repo" rev-parse --short HEAD)"
 
-run_in "$v_repo" "$VERIFY_COMMITS" --branch feat/test-verify --base main --role fixer \
+run_in "$v_repo" "$BS" verify commits --branch feat/test-verify --base main --role fixer \
   --since "$pre_fix2" --gate-line "Docs gate: exit 0 @ $c3 (5s)"
 expect_eq "verify fixer Docs gate touching code: full-gate" "$(rfield GATE)" "full-gate"
 expect_eq "verify fixer Docs gate touching code: reason" "$(rfield REASON)" "docs-gate-touched-non-docs"
 
-run_in "$v_repo" "$VERIFY_COMMITS" --branch feat/test-verify --base main --role fixer \
+run_in "$v_repo" "$BS" verify commits --branch feat/test-verify --base main --role fixer \
   --since "$pre_fix2" --gate-line "Full gate: exit 0 @ $c3 (100s)"
 expect_eq "verify fixer Full gate: lint-and-tests" "$(rfield GATE)" "lint-and-tests"
 expect_eq "verify fixer Full gate: files scoped to fixer commit" "$(rfield FILES)" "app.js"
@@ -1971,23 +1964,23 @@ for fmt_case in \
   "- **Full gate:** \`exit 0 @ $c3 (100s)\`" \
   "* **\`Full gate: exit 0 @ $c3 (100s)\`**"
 do
-  run_in "$v_repo" "$VERIFY_COMMITS" --branch feat/test-verify --base main --role fixer \
+  run_in "$v_repo" "$BS" verify commits --branch feat/test-verify --base main --role fixer \
     --since "$pre_fix2" --gate-line "$fmt_case"
   expect_eq "verify formatted Full gate ($fmt_case): lint-and-tests" "$(rfield GATE)" "lint-and-tests"
   expect_eq "verify formatted Full gate ($fmt_case): full-gate-verified" "$(rfield REASON)" "full-gate-verified"
 done
 
-run_in "$v_repo" "$VERIFY_COMMITS" --branch feat/test-verify --base main --role fixer \
+run_in "$v_repo" "$BS" verify commits --branch feat/test-verify --base main --role fixer \
   --since "$pre_fix2" --gate-line "- **Full gate:** exit 1 @ $c3 (100s)"
 expect_eq "verify formatted non-zero Full gate: full-gate" "$(rfield GATE)" "full-gate"
 expect_eq "verify formatted non-zero Full gate: non-zero-or-incomplete" "$(rfield REASON)" "non-zero-or-incomplete"
 
-run_in "$v_repo" "$VERIFY_COMMITS" --branch feat/test-verify --base main --role fixer \
+run_in "$v_repo" "$BS" verify commits --branch feat/test-verify --base main --role fixer \
   --since "$pre_fix2" --gate-line "- **Full gate:** exit 0 @ 0000000 (100s)"
 expect_eq "verify formatted wrong SHA Full gate: full-gate" "$(rfield GATE)" "full-gate"
 expect_eq "verify formatted wrong SHA Full gate: sha-mismatch" "$(rfield REASON)" "sha-mismatch"
 
-run_in "$v_repo" "$VERIFY_COMMITS" --branch feat/test-verify --base main --role fixer \
+run_in "$v_repo" "$BS" verify commits --branch feat/test-verify --base main --role fixer \
   --since "$pre_fix2" --gate-line "**Note:** Full gate: exit 0 @ $c3 (100s)"
 expect_eq "verify prefixed Full gate rejected: full-gate" "$(rfield GATE)" "full-gate"
 expect_eq "verify prefixed Full gate rejected: non-zero-or-incomplete" "$(rfield REASON)" "non-zero-or-incomplete"
@@ -1998,7 +1991,7 @@ echo more >> "$v_repo/CHANGELOG.md"
 git -C "$v_repo" add CHANGELOG.md
 git -C "$v_repo" commit -q -m "docs: update changelog"
 c4="$(git -C "$v_repo" rev-parse --short HEAD)"
-run_in "$v_repo" "$VERIFY_COMMITS" --branch feat/test-verify --base main --role fixer \
+run_in "$v_repo" "$BS" verify commits --branch feat/test-verify --base main --role fixer \
   --since "$pre_fix3" --gate-line "- **Docs gate:** exit 0 @ $c4 (5s)"
 expect_eq "verify formatted Docs gate: lint-only" "$(rfield GATE)" "lint-only"
 expect_eq "verify formatted Docs gate: docs-gate-verified" "$(rfield REASON)" "docs-gate-verified"
@@ -2007,7 +2000,7 @@ expect_eq "verify formatted Docs gate: docs-gate-verified" "$(rfield REASON)" "d
 echo '.probes/' >> "$v_repo/.git/info/exclude"
 mkdir -p "$v_repo/.probes"
 echo probe > "$v_repo/.probes/p.sh"
-run_in "$v_repo" "$VERIFY_COMMITS" --branch feat/test-verify --base main --role fixer \
+run_in "$v_repo" "$BS" verify commits --branch feat/test-verify --base main --role fixer \
   --since "$pre_fix3" --gate-line "Docs gate: exit 0 @ $c4 (5s)"
 expect_code "verify leftover .probes/: exit 5" 5
 expect_next "verify leftover .probes/: next mentions .probes" "rm -rf .probes"
@@ -2020,12 +2013,12 @@ echo "- **Area:** stray" > "$v_repo/plans/follow-ups.md"
 git -C "$v_repo" add plans/follow-ups.md
 git -C "$v_repo" commit -q -m "docs: stray follow-up"
 c5="$(git -C "$v_repo" rev-parse --short HEAD)"
-run_in "$v_repo" "$VERIFY_COMMITS" --branch feat/test-verify --base main --role fixer \
+run_in "$v_repo" "$BS" verify commits --branch feat/test-verify --base main --role fixer \
   --since "$pre_fix4" --gate-line "Full gate: exit 0 @ $c5 (10s)"
 expect_code "verify writer edited plans/follow-ups.md: exit 6" 6
 expect_next "verify writer edited plans/follow-ups.md: next mentions follow-ups.md" "plans/follow-ups.md"
 
-# Second /bs-loop on an already-reviewed branch with an orchestrator follow-ups commit must pass
+# Second /bs-run loop on an already-reviewed branch with an orchestrator follow-ups commit must pass
 v_repo2="$(new_repo)"
 git -C "$v_repo2" branch -q -M main
 git -C "$v_repo2" update-ref refs/remotes/origin/main HEAD
@@ -2042,10 +2035,10 @@ echo two > "$v_repo2/b.js"
 git -C "$v_repo2" add b.js
 git -C "$v_repo2" commit -q -m "feat: second pass"
 c6="$(git -C "$v_repo2" rev-parse --short HEAD)"
-run_in "$v_repo2" "$VERIFY_COMMITS" --branch feat/reused-branch --base main --role implementer \
+run_in "$v_repo2" "$BS" verify commits --branch feat/reused-branch --base main --role implementer \
   --gate-line "Full gate: exit 0 @ $c6 (10s)"
 expect_code "verify implementer ignores prior orchestrator follow-ups commit: exit 0" 0
-run_in "$v_repo2" "$VERIFY_COMMITS" --branch feat/reused-branch --base main --role implementer \
+run_in "$v_repo2" "$BS" verify commits --branch feat/reused-branch --base main --role implementer \
   --since "$pre_imp" --gate-line "Full gate: exit 0 @ $c6 (10s)"
 expect_code "verify implementer with --since on reused branch: exit 0" 0
 expect_eq "verify implementer with --since scopes FILES" "$(rfield FILES)" "b.js"
@@ -2053,7 +2046,7 @@ expect_eq "verify implementer with --since scopes FILES" "$(rfield FILES)" "b.js
 echo "== helper contract: every non-zero exit ends in a next: line"
 # Every helper, called wrongly (no arguments, a bogus argument) and from outside a git work tree,
 # must end its stderr with "next: <action>" whenever it exits non-zero (never a bare exit or a
-# traceback). bs-gate-run passes a wrapped command's exit code through, so only its usage error counts.
+# traceback). bs gate run passes a wrapped command's exit code through, so only its usage error counts.
 outside="$(mktemp -d "$SANDBOX/outside.XXXXXX")"
 contract_repo="$(new_repo)"
 # The fake gh fails every pr view, so no call reaches a fixture this section never wrote.
@@ -2084,22 +2077,28 @@ contract_run() {
   fi
   check "$label: no traceback" check_not grep -q 'Traceback' "$SANDBOX/stderr"
 }
-for script in "$REPO_DIR"/workflows/shared/scripts/*; do
-  [ -f "$script" ] || continue
-  name="$(basename "$script")"
-  if [ "$name" = bs-gate-run ]; then
-    contract_run "$contract_repo" "$name without arguments" "$script"
+for sub in tree branch commit plan review pr worktree diff role verify gate schema next prompt; do
+  if [ "$sub" = gate ]; then
+    contract_run "$contract_repo" "bs $sub without arguments" "$BS" "$sub"
     continue
   fi
-  contract_run "$contract_repo" "$name without arguments" "$script"
-  contract_run --must-fail "$contract_repo" "$name with a bogus argument" "$script" --bogus-flag
-  contract_run --must-fail "$outside" "$name outside a git work tree" "$script" feat/x
+  contract_run "$contract_repo" "bs $sub without arguments" "$BS" "$sub"
+  contract_run --must-fail "$contract_repo" "bs $sub with a bogus argument" "$BS" "$sub" --bogus-flag
+  contract_run --must-fail "$outside" "bs $sub outside a git work tree" "$BS" "$sub" feat/x
 done
 # A wrapping helper prints only its own next: line, never the wrapped helper's too.
-run_in "$contract_repo" "$DIFF_TARGET" cleanup "$outside" 1
+run_in "$contract_repo" "$BS" diff cleanup "$outside" 1
 expect_code "diff-target cleanup of a non-worktree: exit 2" 2
 expect_next "diff-target cleanup of a non-worktree: next names the cleanup call" "cleanup <pr-workdir> <N>"
 expect_eq "diff-target cleanup of a non-worktree: one next: line" "$(grep -c '^next: ' "$SANDBOX/stderr")" 1
+
+echo "== python unit tests (tests/test_cli.py)"
+if python3 -m unittest discover -s "$REPO_DIR/tests" -p "test_*.py" >/dev/null 2>"$SANDBOX/unittest.err"; then
+  pass "python unit tests pass"
+else
+  cat "$SANDBOX/unittest.err" >&2
+  fail "python unit tests failed"
+fi
 
 echo
 if [[ "$FAILURES" -gt 0 ]]; then

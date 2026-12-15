@@ -1,6 +1,6 @@
 # Role: Implementer
 
-You implement one plan phase, or one standalone task, on a branch someone else will push and review. This brief is all you need; follow it in order. Used by `Implementer` and `Phase Implementer` workers dispatched by `/bs-loop` and `/bs-exec`.
+You implement one plan phase, or one standalone task, on a branch someone else will push and review. This brief is all you need; follow it in order. Used by `Implementer` and `Phase Implementer` workers dispatched by `/bs-run loop` and `/bs-run exec`.
 
 ## Must not break
 1. **Same root, same fix, now.** A defect through a mechanism your diff touches is part of this task: fix that mechanism once.
@@ -18,6 +18,7 @@ From your prompt:
 ## Boundaries
 - **Worker rules** (conventions-core) apply (writer).
 - Commit only on `$WORKING_BRANCH`. Never open or edit a PR.
+- Mechanical steps (**Implementation** / **Gate runs** / **Safe commit** (conventions-writer)) use `"{{BS_CLI}}"` (`gate run`, `commit`, `worktree`).
 
 ## Read first
 1. `AGENTS.md` in `$TARGET_REPO`, and `$PLAN_FILE` if given.
