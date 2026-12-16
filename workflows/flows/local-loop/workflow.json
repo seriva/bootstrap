@@ -1,0 +1,240 @@
+{
+  "$schema": "../workflow.schema.json",
+  "schema_version": 1,
+  "name": "local-loop",
+  "facts": ["git"],
+  "start_state": "preflight",
+  "rules_ref": "rules.md#workflow",
+  "emit": {
+    "WORKING_BRANCH": "{branch}",
+    "BASE_BRANCH": "{base}"
+  },
+  "emit_optional": {
+    "PLAN_FILE": "{plan}",
+    "PHASE": "{phase}"
+  },
+  "states": {
+    "preflight": {
+      "description": "Inspect local working tree, branch, commits ahead of base, gate cache, and review facts.",
+      "action": "evaluate",
+      "transitions": [
+        {
+          "trigger": "interrupted_worker",
+          "target": "interrupted_worker",
+          "when": { "dirty": true, "commits_ahead": { "gt": 0 } }
+        },
+        {
+          "trigger": "dirty_tree",
+          "target": "dirty_tree",
+          "when": { "dirty": true }
+        },
+        {
+          "trigger": "on_base_branch",
+          "target": "create_branch",
+          "when": { "on_base_branch": true }
+        },
+        {
+          "trigger": "no_commits",
+          "target": "implement",
+          "when": { "commits_ahead": { "eq": 0 } }
+        },
+        {
+          "trigger": "fix_head_unverified",
+          "target": "verify_commits",
+          "when": { "head_gated": false, "fix_used": true },
+          "set": { "verify_role": "fixer" }
+        },
+        {
+          "trigger": "head_unverified",
+          "target": "verify_commits",
+          "when": { "head_gated": false },
+          "set": { "verify_role": "implementer" }
+        },
+        {
+          "trigger": "pass2_clean",
+          "target": "done",
+          "when": { "pass2_status": "clean" },
+          "set": { "REVIEW_STATUS": "PASSED" }
+        },
+        {
+          "trigger": "pass2_unresolved",
+          "target": "blocked_by_defects",
+          "when": { "pass2_status": "unresolved" },
+          "set": {
+            "blocked_next": "Pass 2+ left unresolved defects on local branch `{branch}`; report findings and stop without pushing"
+          }
+        },
+        {
+          "trigger": "after_fix_verify",
+          "target": "pass2_review",
+          "when": { "fix_used": true }
+        },
+        {
+          "trigger": "pass1_clean",
+          "target": "done",
+          "when": { "review_status": "clean" },
+          "set": { "REVIEW_STATUS": "PASSED" }
+        },
+        {
+          "trigger": "pass1_needs_fix",
+          "target": "fix_turn",
+          "when": { "review_status": "needs-fix" }
+        },
+        {
+          "trigger": "ready_for_review",
+          "target": "pass1_review",
+          "when": {}
+        }
+      ]
+    },
+    "create_branch": {
+      "description": "Create a local <type>/<task-slug> branch off {base_ref} when started on the base branch.",
+      "action": "run_command",
+      "emit": {
+        "CURRENT_BRANCH": "{branch}"
+      },
+      "next_cmd": "\"{cli}\" branch create <type>/<task-slug> --base \"{base}\" --local",
+      "next": "currently on base branch `{branch}`: choose a `<type>/<task-slug>` branch name (e.g. `feat/<slug>` or `fix/<slug>`), run `{next_cmd}`, then re-run `bs next --workflow local-loop --branch <type>/<task-slug> --base \"{base}\"`",
+      "transitions": [
+        { "trigger": "branch_created", "target": "implement" }
+      ]
+    },
+    "dirty_tree": {
+      "description": "Working tree or .probes/ is dirty before local loop starts.",
+      "action": "stop",
+      "terminal": true,
+      "next": "stop and list uncommitted paths (or leftover .probes/) for the user to clean or commit; never stash, discard, or commit them"
+    },
+    "interrupted_worker": {
+      "description": "Branch has commits ahead of base and uncommitted edits from a stopped worker.",
+      "action": "stop",
+      "terminal": true,
+      "next": "stop and report uncommitted paths (and child thread if a worker stopped mid-run); never stash, discard, or commit them yourself"
+    },
+    "implement": {
+      "description": "Dispatch fresh Implementer or Phase Implementer via delegate_task.",
+      "action": "dispatch",
+      "role": "implementer",
+      "role_fact": "implement_role",
+      "verify": "writer",
+      "rules_ref": "rules.md#implement",
+      "next_cmd": "\"{cli}\" prompt {implement_role} --branch \"{branch}\" --base \"{base_ref}\"{extra_prompt_flags}",
+      "next": "ensure `{branch}` is checked out from `{base_ref}`, record PRE_WORK_SHA, and dispatch {implement_role} via delegate_task using NEXT_CMD",
+      "transitions": [
+        { "trigger": "worker_done", "target": "verify_commits" },
+        { "trigger": "worker_interrupted", "target": "interrupted_worker" }
+      ]
+    },
+    "verify_commits": {
+      "description": "Run `bs verify commits` and required gate locally.",
+      "action": "run_command",
+      "emit": {
+        "HEAD": "{head_short}",
+        "VERIFY_ROLE": "{verify_role}"
+      },
+      "next_cmd": "\"{cli}\" verify commits --branch \"{branch}\" --base \"{base_ref}\" --role {verify_role} --since \"<PRE_WORK_SHA>\" --gate-line \"<last line>\"",
+      "next": "HEAD ({head_short}) is not yet verified: run NEXT_CMD, execute the required gate for its GATE output, and once green run `\"{cli}\" verify mark-gated --branch \"{branch}\"` before continuing",
+      "transitions": [
+        { "trigger": "fix_gate_green", "target": "pass2_review", "guard": "fix_used=true + HEAD verified" },
+        { "trigger": "gate_green", "target": "pass1_review", "guard": "HEAD verified" },
+        { "trigger": "gate_red_or_mismatch", "target": "blocked_by_defects" }
+      ]
+    },
+    "pass1_review": {
+      "description": "Dispatch fresh Code Reviewer (Pass 1) locally against BASE_REF.",
+      "action": "dispatch",
+      "role": "reviewer",
+      "route_role": "reviewer",
+      "verify": "readonly",
+      "rules_ref": "rules.md#pass1-review",
+      "next_cmd": "\"{cli}\" prompt reviewer --base \"{base_ref}\" --target \"git diff {base_ref}...HEAD\" --pass 1{plan_flag}",
+      "next": "dispatch Code Reviewer (Pass 1) via delegate_task using NEXT_CMD, run `review check --pass 1`, and re-run `next` with `--fact review_status=<clean|needs-fix>`",
+      "transitions": [
+        {
+          "trigger": "reviewer_unreachable",
+          "target": "pending_review",
+          "when": { "role_via": "pending-review" }
+        },
+        {
+          "trigger": "review_clean",
+          "target": "done",
+          "when": { "review_status": "clean" },
+          "set": { "REVIEW_STATUS": "PASSED" }
+        },
+        {
+          "trigger": "review_needs_fix",
+          "target": "fix_turn",
+          "when": { "review_status": "needs-fix" }
+        },
+        { "trigger": "review_done", "target": "done" }
+      ]
+    },
+    "fix_turn": {
+      "description": "Dispatch Defect Fixer (max 1 automatic turn) and verify local commits/gate.",
+      "action": "dispatch",
+      "role": "fixer",
+      "route_role": "fixer",
+      "verify": "writer",
+      "rules_ref": "rules.md#fix-turn",
+      "next_cmd": "\"{cli}\" prompt fixer --branch \"{branch}\" --base \"{base_ref}\" --findings-file <findings.md>",
+      "next": "dispatch Defect Fixer via delegate_task, verify commits and gate locally, then re-run `next` with `--fact fix_used=true --fact fix_shas=<shas>`",
+      "transitions": [
+        { "trigger": "fix_verified", "target": "pass2_review" },
+        { "trigger": "fix_gate_red", "target": "blocked_by_defects" }
+      ]
+    },
+    "pass2_review": {
+      "description": "Dispatch fresh Code Reviewer (Pass 2, terminal) locally.",
+      "action": "dispatch",
+      "role": "verifier",
+      "route_role": "reviewer",
+      "verify": "readonly",
+      "rules_ref": "rules.md#pass2-review",
+      "emit": {
+        "FIX_SHAS": "{fix_shas}"
+      },
+      "next_cmd": "\"{cli}\" prompt verifier --branch \"{branch}\" --base \"{base_ref}\" --pass 2 --no-pr-state --fix-shas \"{fix_shas}\" --findings-file <findings.md>",
+      "next": "dispatch Code Reviewer (Pass 2, terminal) via delegate_task using NEXT_CMD, run `review check --pass 2`, and re-run `next` with `--fact pass2_status=<clean|unresolved>`",
+      "transitions": [
+        {
+          "trigger": "reviewer_unreachable",
+          "target": "pending_review",
+          "when": { "role_via": "pending-review" }
+        },
+        {
+          "trigger": "pass2_clean",
+          "target": "done",
+          "when": { "pass2_status": "clean" },
+          "set": { "REVIEW_STATUS": "PASSED" }
+        },
+        {
+          "trigger": "pass2_unresolved",
+          "target": "blocked_by_defects",
+          "when": { "pass2_status": "unresolved" },
+          "set": {
+            "blocked_next": "Pass 2+ left unresolved defects on local branch `{branch}`; report findings and stop without pushing"
+          }
+        },
+        { "trigger": "pass2_done", "target": "done" }
+      ]
+    },
+    "done": {
+      "description": "Local implementation, verification gate, and fresh review completed.",
+      "action": "stop",
+      "terminal": true,
+      "next": "report verified local branch `{branch}`, review verdict, and any remaining follow-ups (never push or open a PR; for another task on this branch pass `--fact since={head_short}` or start a fresh branch from `{base}`)"
+    },
+    "blocked_by_defects": {
+      "description": "Stopped locally due to unresolved defects or red gate.",
+      "action": "stop",
+      "terminal": true,
+      "next": "{blocked_next}"
+    },
+    "pending_review": {
+      "description": "Stopped because no fresh reviewer could be dispatched.",
+      "action": "stop",
+      "terminal": true,
+      "next": "no reachable delegate_task reviewer on local branch `{branch}`; report PENDING_REVIEW and stop"
+    }
+  }
+}

@@ -4,8 +4,12 @@ set -euo pipefail
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SKILLS_SRC="$DOTFILES_DIR/workflows/skills"
 SHARED_SRC="$DOTFILES_DIR/workflows/shared"
+ROLES_SRC="$DOTFILES_DIR/workflows/roles"
+FLOWS_SRC="$DOTFILES_DIR/workflows/flows"
+CLI_SRC="$DOTFILES_DIR/workflows/cli"
 BOOTSTRAP_SHARE_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/bootstrap"
 BOOTSTRAP_CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/bootstrap"
+LOCAL_BIN_DIR="$HOME/.local/bin"
 
 # Load default paired models, with optional local user override
 # shellcheck source=workflows/shared/models.env
@@ -68,24 +72,14 @@ SKILL_DIR_HOSTS=(
 )
 
 # Skills reference sibling installed skills via {{<SKILL_UPPER>_SKILL}} placeholders
-# (e.g. {{BS_LOOP_SKILL}}, {{BS_PLAN_SKILL}}), built dynamically across workflows/skills/*/,
-# plus shared docs and default paired models.
+# (e.g. {{BS_REVIEW_SKILL}}, {{BS_PLAN_SKILL}}), shared docs and role briefs via {{BS_<DOC_UPPER>}},
+# and the unified CLI via {{BS_CLI}}.
 sed_escape() {
   printf '%s' "$1" | sed 's/[&|\\]/\\&/g'
 }
 
-SHARED_SED_ARGS=(
-  -e "s|{{BS_MODEL_CLAUDE}}|$(sed_escape "$BS_MODEL_CLAUDE")|g"
-  -e "s|{{BS_MODEL_AGY}}|$(sed_escape "$BS_MODEL_AGY")|g"
-  -e "s|{{BS_MODEL_CODEX}}|$(sed_escape "$BS_MODEL_CODEX")|g"
-  -e "s|{{BS_MODEL_PI}}|$(sed_escape "$BS_MODEL_PI")|g"
-  -e "s|{{BS_FIX_MODEL_CLAUDE}}|$(sed_escape "${BS_FIX_MODEL_CLAUDE:-none}")|g"
-  -e "s|{{BS_FIX_MODEL_AGY}}|$(sed_escape "${BS_FIX_MODEL_AGY:-none}")|g"
-  -e "s|{{BS_FIX_MODEL_CODEX}}|$(sed_escape "${BS_FIX_MODEL_CODEX:-none}")|g"
-  -e "s|{{BS_FIX_MODEL_PI}}|$(sed_escape "${BS_FIX_MODEL_PI:-none}")|g"
-)
-# Track placeholder keys to catch collisions (e.g., bs-foo next to bs-foo.py, or a script
-# colliding with a shared doc like BS_DISPATCH).
+SHARED_SED_ARGS=()
+# Track placeholder keys to catch collisions.
 SEEN_PLACEHOLDER_KEYS=""
 register_placeholder() {
   local key="$1" target="$2"
@@ -98,47 +92,146 @@ register_placeholder() {
   SEEN_PLACEHOLDER_KEYS="${SEEN_PLACEHOLDER_KEYS:+$SEEN_PLACEHOLDER_KEYS }$key"
   SHARED_SED_ARGS+=(-e "s|{{${key}}}|$(sed_escape "$target")|g")
 }
-# Shared docs are referenced as {{BS_<NAME_UPPER>}} (conventions-core.md -> {{BS_CONVENTIONS_CORE}},
-# role-implementer.md -> {{BS_ROLE_IMPLEMENTER}}), so every doc can cite every other.
+# Shared docs and role briefs are referenced as {{BS_<NAME_UPPER>}}
+# (conventions-core.md -> {{BS_CONVENTIONS_CORE}}, role-implementer.md -> {{BS_ROLE_IMPLEMENTER}}),
+# so every doc can cite every other.
 for doc_path in "$SHARED_SRC"/*.md; do
   [ -f "$doc_path" ] || continue
   doc_name="$(basename "$doc_path" .md)"
   doc_key="BS_$(printf '%s' "$doc_name" | tr '[:lower:]-' '[:upper:]_')"
   register_placeholder "$doc_key" "$BOOTSTRAP_SHARE_DIR/$doc_name.md"
 done
-# Helper scripts are referenced as {{<NAME_UPPER>}} (bs-commit -> {{BS_COMMIT}},
-# bs-check-review.py -> {{BS_CHECK_REVIEW}}). Added before the shared docs are rendered,
-# because shared docs reference them too.
-for script_path in "$SHARED_SRC"/scripts/*; do
-  [ -f "$script_path" ] || continue
-  script_name="$(basename "$script_path")"
-  script_stem="${script_name%.py}"
-  script_key="$(printf '%s' "$script_stem" | tr '[:lower:]-' '[:upper:]_')"
-  register_placeholder "$script_key" "$BOOTSTRAP_SHARE_DIR/scripts/$script_name"
+for role_path in "$ROLES_SRC"/*.md; do
+  [ -f "$role_path" ] || continue
+  role_name="$(basename "$role_path" .md)"
+  role_key="BS_$(printf '%s' "$role_name" | tr '[:lower:]-' '[:upper:]_')"
+  register_placeholder "$role_key" "$BOOTSTRAP_SHARE_DIR/roles/$role_name.md"
 done
 
-# Install helper scripts, shared conventions, and dispatch rules once per user
-mkdir -p "$BOOTSTRAP_SHARE_DIR/scripts"
-for script_path in "$SHARED_SRC"/scripts/*; do
-  [ -f "$script_path" ] || continue
-  script_name="$(basename "$script_path")"
-  sed "${SHARED_SED_ARGS[@]}" "$script_path" > "$BOOTSTRAP_SHARE_DIR/scripts/$script_name"
-  chmod 755 "$BOOTSTRAP_SHARE_DIR/scripts/$script_name"
+CLI_DEST="$BOOTSTRAP_SHARE_DIR/cli"
+CLI_BIN="$CLI_DEST/bs"
+register_placeholder "BS_CLI" "$CLI_BIN"
+
+# Install unified `bs` CLI package, resolved models.env, paths.json, and shared docs once per user.
+mkdir -p "$CLI_DEST/bs_cli"
+cp "$CLI_SRC/bs" "$CLI_BIN"
+chmod 755 "$CLI_BIN"
+for py_path in "$CLI_SRC"/bs_cli/*.py; do
+  [ -f "$py_path" ] || continue
+  cp "$py_path" "$CLI_DEST/bs_cli/$(basename "$py_path")"
 done
+# Prune stale modules inside cli/bs_cli/ and remove retired scripts/ dir from prior installs.
+for installed_py in "$CLI_DEST"/bs_cli/*.py; do
+  [ -f "$installed_py" ] || continue
+  if [ ! -f "$CLI_SRC/bs_cli/$(basename "$installed_py")" ]; then
+    rm -f "$installed_py"
+    echo "Removed stale $installed_py"
+  fi
+done
+rm -rf "$CLI_DEST/bs_cli/__pycache__"
+if [ -d "$BOOTSTRAP_SHARE_DIR/scripts" ]; then
+  rm -rf "$BOOTSTRAP_SHARE_DIR/scripts"
+  echo "Removed retired $BOOTSTRAP_SHARE_DIR/scripts"
+fi
+
+# Install co-located workflow folders (`flows/<name>/{workflow.json,rules.md}` + meta-schema) and prune stale/retired dirs.
+FLOWS_DEST="$BOOTSTRAP_SHARE_DIR/flows"
+mkdir -p "$FLOWS_DEST"
+cp "$FLOWS_SRC/workflow.schema.json" "$FLOWS_DEST/workflow.schema.json"
+for flow_dir in "$FLOWS_SRC"/*/; do
+  [ -d "$flow_dir" ] || continue
+  flow_name="$(basename "$flow_dir")"
+  flow_dest="$FLOWS_DEST/$flow_name"
+  mkdir -p "$flow_dest"
+  for flow_file in "$flow_dir"/*; do
+    [ -f "$flow_file" ] || continue
+    cp "$flow_file" "$flow_dest/$(basename "$flow_file")"
+  done
+  for installed_file in "$flow_dest"/*; do
+    [ -f "$installed_file" ] || continue
+    if [ ! -f "$flow_dir/$(basename "$installed_file")" ]; then
+      rm -f "$installed_file"
+      echo "Removed stale $installed_file"
+    fi
+  done
+done
+for installed_flow in "$FLOWS_DEST"/*/; do
+  [ -d "$installed_flow" ] || continue
+  flow_name="$(basename "$installed_flow")"
+  if [ ! -d "$FLOWS_SRC/$flow_name" ]; then
+    rm -rf "$installed_flow"
+    echo "Removed stale $installed_flow"
+  fi
+done
+for retired_dir in "$BOOTSTRAP_SHARE_DIR/schemas" "$BOOTSTRAP_SHARE_DIR/rules"; do
+  if [ -d "$retired_dir" ]; then
+    rm -rf "$retired_dir"
+    echo "Removed retired $retired_dir"
+  fi
+done
+if [ -f "$BOOTSTRAP_SHARE_DIR/workflow.schema.json" ]; then
+  rm -f "$BOOTSTRAP_SHARE_DIR/workflow.schema.json"
+  echo "Removed retired $BOOTSTRAP_SHARE_DIR/workflow.schema.json"
+fi
+
+# Install and render role briefs under roles/ and prune stale ones.
+ROLES_DEST="$BOOTSTRAP_SHARE_DIR/roles"
+mkdir -p "$ROLES_DEST"
+for role_path in "$ROLES_SRC"/*.md; do
+  [ -f "$role_path" ] || continue
+  role_name="$(basename "$role_path")"
+  sed "${SHARED_SED_ARGS[@]}" "$role_path" > "$ROLES_DEST/$role_name"
+done
+for installed_role in "$ROLES_DEST"/*.md; do
+  [ -f "$installed_role" ] || continue
+  if [ ! -f "$ROLES_SRC/$(basename "$installed_role")" ]; then
+    rm -f "$installed_role"
+    echo "Removed stale $installed_role"
+  fi
+done
+
+# Persist resolved default/overridden models for the installed CLI.
+cat > "$CLI_DEST/models.env" <<EOF
+BS_MODEL_CLAUDE="${BS_MODEL_CLAUDE}"
+BS_MODEL_AGY="${BS_MODEL_AGY}"
+BS_MODEL_CODEX="${BS_MODEL_CODEX}"
+BS_MODEL_PI="${BS_MODEL_PI}"
+BS_FIX_MODEL_CLAUDE="${BS_FIX_MODEL_CLAUDE:-none}"
+BS_FIX_MODEL_AGY="${BS_FIX_MODEL_AGY:-none}"
+BS_FIX_MODEL_CODEX="${BS_FIX_MODEL_CODEX:-none}"
+BS_FIX_MODEL_PI="${BS_FIX_MODEL_PI:-none}"
+EOF
+
 for doc_path in "$SHARED_SRC"/*.md; do
   [ -f "$doc_path" ] || continue
   doc_name="$(basename "$doc_path")"
   sed "${SHARED_SED_ARGS[@]}" "$doc_path" > "$BOOTSTRAP_SHARE_DIR/$doc_name"
 done
-# The share dir holds only what this installer puts there: drop scripts and docs the repo no longer ships.
-for installed_path in "$BOOTSTRAP_SHARE_DIR"/scripts/* "$BOOTSTRAP_SHARE_DIR"/*.md; do
+# The share dir holds only what this installer puts there: drop docs the repo no longer ships.
+for installed_path in "$BOOTSTRAP_SHARE_DIR"/*.md; do
   [ -f "$installed_path" ] || continue
   if [ ! -f "$SHARED_SRC/${installed_path#"$BOOTSTRAP_SHARE_DIR"/}" ]; then
     rm -f "$installed_path"
     echo "Removed stale $installed_path"
   fi
 done
-echo "Installed shared docs and helper scripts to $BOOTSTRAP_SHARE_DIR"
+
+# Safely expose `bs` on ~/.local/bin/bs without clobbering unrelated user binaries.
+mkdir -p "$LOCAL_BIN_DIR"
+if [ -L "$LOCAL_BIN_DIR/bs" ]; then
+  link_target="$(readlink "$LOCAL_BIN_DIR/bs" || true)"
+  case "$link_target" in
+    "$BOOTSTRAP_SHARE_DIR/"* | "$DOTFILES_DIR/"*)
+      ln -sfn "$CLI_BIN" "$LOCAL_BIN_DIR/bs"
+      echo "Linked $LOCAL_BIN_DIR/bs -> $CLI_BIN"
+      ;;
+  esac
+elif [ ! -e "$LOCAL_BIN_DIR/bs" ]; then
+  ln -s "$CLI_BIN" "$LOCAL_BIN_DIR/bs"
+  echo "Linked $LOCAL_BIN_DIR/bs -> $CLI_BIN"
+fi
+
+echo "Installed CLI and shared docs to $BOOTSTRAP_SHARE_DIR"
 echo "  Models: claude=$BS_MODEL_CLAUDE, agy=$BS_MODEL_AGY, codex=$BS_MODEL_CODEX, pi=$BS_MODEL_PI"
 echo "  Fix models: claude=${BS_FIX_MODEL_CLAUDE:-none}, agy=${BS_FIX_MODEL_AGY:-none}, codex=${BS_FIX_MODEL_CODEX:-none}, pi=${BS_FIX_MODEL_PI:-none}"
 
@@ -225,7 +318,7 @@ for skill_path in "$SKILLS_SRC"/*/; do
 
   echo "Deploying skill: $skill_name"
 
-  # 1–3. Directory-based Agent Skills hosts (Antigravity, Claude Code, Codex)
+  # 1–3. Directory-based Agent Skills hosts (Antigravity, Claude Code, Codex, Pi)
   for entry in "${SKILL_DIR_HOSTS[@]}"; do
     IFS='|' read -r enabled label host_dir <<< "$entry"
     [ "$enabled" = true ] || continue
@@ -283,5 +376,58 @@ if [ "$HAS_COPILOT" = true ]; then
     prune_stale "$pdir" ".prompt.md"
   done
 fi
+
+# Emit paths.json so `bs prompt` and `bs schema --validate` resolve installed docs and skills.
+python3 - "$CLI_DEST/paths.json" "$CLI_BIN" "$BOOTSTRAP_SHARE_DIR" \
+  "$HAS_ANTIGRAVITY" "$AGY_SKILLS_DIR" \
+  "$HAS_CLAUDE" "$CLAUDE_SKILLS_DIR" \
+  "$HAS_CODEX" "$CODEX_SKILLS_DIR" \
+  "$HAS_PI" "$PI_SKILLS_DIR" \
+  "${SKILL_NAMES[@]}" <<'PYEOF'
+import json, os, sys
+
+out_path, cli_bin, share_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+pairs = [
+    ("agy", sys.argv[4] == "true", sys.argv[5]),
+    ("claude", sys.argv[6] == "true", sys.argv[7]),
+    ("codex", sys.argv[8] == "true", sys.argv[9]),
+    ("pi", sys.argv[10] == "true", sys.argv[11]),
+]
+skills = sys.argv[12:]
+
+docs = {}
+for fname in sorted(os.listdir(share_dir)):
+    if fname.endswith(".md"):
+        docs[fname[:-3]] = os.path.join(share_dir, fname)
+roles_dir = os.path.join(share_dir, "roles")
+if os.path.isdir(roles_dir):
+    for fname in sorted(os.listdir(roles_dir)):
+        if fname.endswith(".md"):
+            docs[fname[:-3]] = os.path.join(roles_dir, fname)
+
+hosts = {}
+for name, enabled, sdir in pairs:
+    if enabled:
+        hosts[name] = {s: os.path.join(sdir, s, "SKILL.md") for s in skills}
+
+payload = {
+    "cli": cli_bin,
+    "share_dir": share_dir,
+    "flows_dir": os.path.join(share_dir, "flows"),
+    "roles_dir": roles_dir,
+    "docs": docs,
+    "skills": {},
+    "hosts": hosts,
+}
+# Populate default skills map from the first enabled host so `bs prompt` always finds bs-probe.
+for name in ("claude", "agy", "codex", "pi"):
+    if name in hosts:
+        payload["skills"] = dict(hosts[name])
+        break
+
+with open(out_path, "w", encoding="utf-8") as f:
+    json.dump(payload, f, indent=2)
+    f.write("\n")
+PYEOF
 
 echo "=== Installation Finished ==="

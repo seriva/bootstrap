@@ -1,0 +1,398 @@
+{
+  "$schema": "../workflow.schema.json",
+  "schema_version": 1,
+  "name": "loop",
+  "facts": ["git", "pr"],
+  "start_state": "preflight",
+  "rules_ref": "rules.md#workflow",
+  "emit": {
+    "WORKING_BRANCH": "{branch}",
+    "BASE_BRANCH": "{base}",
+    "PR_STATE": "{pr_state}"
+  },
+  "emit_optional": {
+    "PLAN_FILE": "{plan}",
+    "PHASE": "{phase}",
+    "PR_GATE": "{pr_gate}"
+  },
+  "states": {
+    "preflight": {
+      "description": "Inspect working tree, branch, commits ahead of base, and PR state.",
+      "action": "evaluate",
+      "transitions": [
+        {
+          "trigger": "interrupted_worker",
+          "target": "interrupted_worker",
+          "when": { "dirty": true, "commits_ahead": { "gt": 0 } }
+        },
+        {
+          "trigger": "dirty_tree",
+          "target": "dirty_tree",
+          "when": { "dirty": true }
+        },
+        {
+          "trigger": "on_base_branch",
+          "target": "create_branch",
+          "when": { "on_base_branch": true }
+        },
+        {
+          "trigger": "pr_merged",
+          "target": "merged",
+          "when": { "pr_state": "merged" }
+        },
+        {
+          "trigger": "pr_closed",
+          "target": "closed",
+          "when": { "pr_state": "closed" }
+        },
+        {
+          "trigger": "pr_ready",
+          "target": "already_ready",
+          "when": { "pr_state": "ready" }
+        },
+        {
+          "trigger": "pr_gated_passed",
+          "target": "wait_ci",
+          "when": { "pr_state": "gated", "pr_gate": "PASSED" }
+        },
+        {
+          "trigger": "pr_gated_ci",
+          "target": "blocked_by_ci",
+          "when": { "pr_state": "gated", "pr_gate": "BLOCKED_BY_CI" }
+        },
+        {
+          "trigger": "pr_gated_defects_verify_fix",
+          "target": "pass2_review",
+          "guard": "--fact user_granted=true + fix recorded",
+          "when": { "pr_state": "gated", "pr_gate": "BLOCKED_BY_DEFECTS", "user_granted": true, "pending_user_fix_verify": true },
+          "set": { "PR_UPDATE_MODE": "comment_then_set" }
+        },
+        {
+          "trigger": "pr_gated_defects_granted",
+          "target": "user_granted_fix",
+          "guard": "--fact user_granted=true",
+          "when": { "pr_state": "gated", "pr_gate": "BLOCKED_BY_DEFECTS", "user_granted": true },
+          "set": { "PR_UPDATE_MODE": "comment_then_set", "findings_placeholder": "<findings.md>" }
+        },
+        {
+          "trigger": "pr_gated_defects",
+          "target": "blocked_by_defects",
+          "when": { "pr_state": "gated", "pr_gate": "BLOCKED_BY_DEFECTS" },
+          "set": {
+            "blocked_next": "leave the PR in Draft and alert the user (BLOCKED_BY_DEFECTS); re-run with `--fact user_granted=true` only if the user explicitly grants another Fix Turn"
+          }
+        },
+        {
+          "trigger": "pr_draft_untracked",
+          "target": "blocked_by_defects",
+          "when": { "pr_state": "draft" },
+          "set": {
+            "blocked_next": "draft PR for {branch} has neither review placeholder nor Gate line; report to user and stop"
+          }
+        },
+        {
+          "trigger": "pr_in_review",
+          "target": "pass1_review",
+          "when": { "pr_state": "in-review" }
+        },
+        {
+          "trigger": "pr_fix_used",
+          "target": "pass2_review",
+          "when": { "pr_state": "fix-used" }
+        },
+        {
+          "trigger": "no_pr_no_commits",
+          "target": "implement",
+          "when": { "pr_state": "none", "commits_ahead": { "eq": 0 } }
+        },
+        {
+          "trigger": "no_pr_verified_head",
+          "target": "open_draft_pr",
+          "when": { "pr_state": "none", "head_gated": true }
+        },
+        {
+          "trigger": "no_pr_unverified_commits",
+          "target": "verify_commits",
+          "when": { "pr_state": "none" }
+        }
+      ]
+    },
+    "create_branch": {
+      "description": "Create a <type>/<task-slug> branch off origin/{base} when started on the base branch.",
+      "action": "run_command",
+      "emit": {
+        "CURRENT_BRANCH": "{branch}"
+      },
+      "next_cmd": "\"{cli}\" branch create <type>/<task-slug> --base \"{base}\"",
+      "next": "currently on base branch `{branch}`: choose a `<type>/<task-slug>` branch name (e.g. `feat/<slug>` or `fix/<slug>`), run `{next_cmd}`, then re-run `bs next --workflow loop --branch <type>/<task-slug> --base \"{base}\"`",
+      "transitions": [
+        { "trigger": "branch_created", "target": "implement" }
+      ]
+    },
+    "dirty_tree": {
+      "description": "Working tree or .probes/ is dirty before work starts.",
+      "action": "stop",
+      "terminal": true,
+      "next": "stop and list the uncommitted paths (or leftover .probes/) for the user to clean or commit; never stash, discard, or commit them"
+    },
+    "interrupted_worker": {
+      "description": "Branch has commits ahead of base and uncommitted edits from a stopped worker.",
+      "action": "stop",
+      "terminal": true,
+      "next": "stop and report the uncommitted paths (and child thread if a worker stopped mid-run); never stash, discard, or commit them yourself"
+    },
+    "implement": {
+      "description": "Dispatch fresh Implementer or Phase Implementer via delegate_task.",
+      "action": "dispatch",
+      "role": "implementer",
+      "role_fact": "implement_role",
+      "verify": "writer",
+      "rules_ref": "rules.md#implement",
+      "next_cmd": "\"{cli}\" prompt {implement_role} --branch \"{branch}\" --base \"{base}\"{extra_prompt_flags}",
+      "next": "ensure `{branch}` is checked out from `origin/{base}`, record PRE_WORK_SHA, and dispatch {implement_role} via delegate_task using the rendered prompt",
+      "transitions": [
+        { "trigger": "worker_done", "target": "verify_commits" },
+        { "trigger": "worker_interrupted", "target": "interrupted_worker" }
+      ]
+    },
+    "verify_commits": {
+      "description": "Run `bs verify commits` and required gate before pushing or opening a PR.",
+      "action": "run_command",
+      "emit": {
+        "HEAD": "{head_short}"
+      },
+      "next_cmd": "\"{cli}\" verify commits --branch \"{branch}\" --base \"{base}\" --role implementer --since \"<PRE_WORK_SHA>\" --gate-line \"<last line>\"",
+      "next": "HEAD ({head_short}) is not yet verified: run `{next_cmd}`, execute the required gate for its GATE output, and once green run `\"{cli}\" verify mark-gated --branch \"{branch}\"` before pushing or opening a PR",
+      "transitions": [
+        { "trigger": "gate_green", "target": "open_draft_pr", "guard": "HEAD verified" },
+        { "trigger": "gate_red_or_mismatch", "target": "blocked_by_defects" }
+      ]
+    },
+    "open_draft_pr": {
+      "description": "Push verified working branch and open Draft PR with review placeholder.",
+      "action": "run_command",
+      "emit": {
+        "HEAD": "{head_short}"
+      },
+      "next": "push verified branch (`git push -u origin HEAD`) and reuse an open PR (`bs review state` not none/merged/closed) or create a Draft PR (`gh pr create --draft --base \"{base}\" --title \"<feat(<plan-slug>): phase <N> - <phase-name> | <type>[(<scope>)]: <summary>\" --body ...`) with `## Review Status: *Automated AI review & fix cycle in progress...*`",
+      "transitions": [
+        { "trigger": "pr_opened", "target": "pass1_review" }
+      ]
+    },
+    "pass1_review": {
+      "description": "Dispatch fresh Code Reviewer (Pass 1) and check reply with `bs review check --pass 1`.",
+      "action": "dispatch",
+      "role": "reviewer",
+      "route_role": "reviewer",
+      "verify": "readonly",
+      "rules_ref": "rules.md#pass1-review",
+      "next_cmd": "\"{cli}\" prompt reviewer --branch \"{branch}\" --base \"{base}\" --pass 1{plan_flag}",
+      "next": "dispatch Code Reviewer (Pass 1) via delegate_task using the rendered prompt, then run `\"{cli}\" review check --pass 1 --base \"origin/{base}\" <reply.md>` and triage findings",
+      "transitions": [
+        {
+          "trigger": "triage_clean",
+          "target": "finalize_followups",
+          "when": { "triage_status": "clean" },
+          "set": {
+            "REVIEW_STATUS": "PASSED",
+            "PR_UPDATE_MODE": "replace_placeholder",
+            "finalize_next": "record follow-ups in plans/follow-ups.md if any (commit `docs(<scope>): record review follow-ups` and push), write report to a temp file and run `\"{cli}\" review set \"{branch}\" PASSED \"<passes>\" <report.md>` (PR_UPDATE_MODE=replace_placeholder), then run `\"{cli}\" review ci \"{branch}\" \"<passes>\"`"
+          }
+        },
+        {
+          "trigger": "triage_docs_only",
+          "target": "docs_fast_path",
+          "when": { "triage_status": "docs-only" },
+          "set": { "PR_UPDATE_MODE": "replace_placeholder" }
+        },
+        {
+          "trigger": "triage_needs_fix",
+          "target": "fix_turn",
+          "when": { "triage_status": "needs-fix" }
+        },
+        {
+          "trigger": "reviewer_unreachable",
+          "target": "pending_review",
+          "when": { "role_via": "pending-review" }
+        },
+        { "trigger": "reply_checked", "target": "pass1_triage" }
+      ]
+    },
+    "pass1_triage": {
+      "description": "Apply same-root check, auto-record (pre-existing), ask user decisions once, record state.",
+      "action": "ask_user",
+      "next": "triage findings, ask any user decisions once, persist via `bs review record`, and re-run `bs next` with `--fact triage_status=<clean|docs-only|needs-fix>`",
+      "transitions": [
+        { "trigger": "clean", "target": "finalize_followups" },
+        { "trigger": "people_docs_only", "target": "docs_fast_path" },
+        { "trigger": "high_or_medium_remain", "target": "fix_turn" }
+      ]
+    },
+    "docs_fast_path": {
+      "description": "Apply People-docs rewrites inline, run Docs gate, commit, and push.",
+      "action": "run_command",
+      "next": "apply the People-docs rewrites inline, run Docs gate, commit `\"docs(<scope>): address review docs feedback\"` via `bs commit`, push, then finalize PR as PASSED (PR_UPDATE_MODE=replace_placeholder; no Defect Fixer or Pass 2)",
+      "transitions": [
+        { "trigger": "docs_gate_green", "target": "finalize_followups" },
+        { "trigger": "docs_gate_red", "target": "blocked_by_defects" }
+      ]
+    },
+    "fix_turn": {
+      "description": "Dispatch Defect Fixer (max 1 automatic turn), verify commits, push, and record fix SHA.",
+      "action": "dispatch",
+      "role": "fixer",
+      "route_role": "fixer",
+      "verify": "writer",
+      "next_cmd": "\"{cli}\" prompt fixer --branch \"{branch}\" --base \"{base}\" --findings-file <findings.md>",
+      "next": "dispatch Defect Fixer via delegate_task with remaining Pass 1 High/Medium findings, verify commits, push, and record `--fix-used --fix-sha <sha> --pass Fix`",
+      "transitions": [
+        { "trigger": "fix_verified", "target": "pass2_review" },
+        { "trigger": "fix_gate_red", "target": "finalize_followups" }
+      ]
+    },
+    "pass2_review": {
+      "description": "Dispatch fresh Code Reviewer (Pass 2, terminal) and check reply with `bs review check --pass 2`.",
+      "action": "dispatch",
+      "role": "verifier",
+      "route_role": "reviewer",
+      "verify": "readonly",
+      "rules_ref": "rules.md#pass2-review",
+      "emit": {
+        "PASS": "{pass_num}",
+        "FIX_SHAS": "{fix_shas}"
+      },
+      "next_cmd": "\"{cli}\" prompt verifier --branch \"{branch}\" --base \"{base}\" --pass {pass_num} --findings-file <findings.md>",
+      "next": "dispatch Code Reviewer (Pass {pass_num}, terminal) via delegate_task using the rendered prompt, then run `\"{cli}\" review check --pass {pass_num} --base \"origin/{base}\" --fix-shas \"{fix_shas}\" <reply.md>`",
+      "transitions": [
+        {
+          "trigger": "pass2_clean",
+          "target": "finalize_followups",
+          "when": { "pass2_status": "clean" },
+          "set": {
+            "REVIEW_STATUS": "PASSED",
+            "PR_UPDATE_MODE": "{pr_update_mode}",
+            "finalize_next": "record follow-ups in plans/follow-ups.md if any (commit `docs(<scope>): record review follow-ups` and push), write report to a temp file and run `\"{cli}\" review set \"{branch}\" PASSED \"<passes>\" <report.md>` (PR_UPDATE_MODE={pr_update_mode}), then run `\"{cli}\" review ci \"{branch}\" \"<passes>\"`"
+          }
+        },
+        {
+          "trigger": "pass2_unresolved",
+          "target": "finalize_followups",
+          "when": { "pass2_status": "unresolved" },
+          "set": {
+            "REVIEW_STATUS": "BLOCKED_BY_DEFECTS",
+            "PR_UPDATE_MODE": "{pr_update_mode}",
+            "finalize_next": "record follow-ups in plans/follow-ups.md if any (commit `docs(<scope>): record review follow-ups` and push), write report to a temp file and run `\"{cli}\" review set \"{branch}\" BLOCKED_BY_DEFECTS \"<passes>\" <report.md>` (PR_UPDATE_MODE={pr_update_mode}), leave the PR in Draft, and alert the user"
+          }
+        },
+        {
+          "trigger": "pass2_missed",
+          "target": "missed_decision",
+          "when": { "pass2_status": "missed" }
+        },
+        {
+          "trigger": "reviewer_unreachable",
+          "target": "pending_review",
+          "when": { "role_via": "pending-review" }
+        }
+      ]
+    },
+    "missed_decision": {
+      "description": "Ask user whether to fix owned Missed items now or record them as follow-ups.",
+      "action": "ask_user",
+      "next": "ask the user once per root (even with auto-merge enabled): fix owned Missed items now (re-run with `--fact user_granted=true`) or record them via `bs review record --defer` and finalize as PASSED",
+      "transitions": [
+        {
+          "trigger": "user_fix_now",
+          "target": "user_granted_fix",
+          "guard": "--fact user_granted=true",
+          "when": { "user_granted": true },
+          "set": { "PR_UPDATE_MODE": "replace_placeholder", "findings_placeholder": "<missed.md>" }
+        },
+        { "trigger": "user_record", "target": "finalize_followups" }
+      ]
+    },
+    "user_granted_fix": {
+      "description": "Run one user-granted Fix Turn and Pass N+1 verifier review.",
+      "action": "dispatch",
+      "role": "fixer",
+      "route_role": "fixer",
+      "verify": "writer",
+      "next_cmd": "\"{cli}\" prompt fixer --branch \"{branch}\" --base \"{base}\" --findings-file {findings_placeholder}",
+      "next": "dispatch Defect Fixer via delegate_task for the user-granted Fix Turn, verify commits, push, record `--fix-sha` and `--pass`, then run Pass N+1 verifier; at Finalize PR use PR_UPDATE_MODE={PR_UPDATE_MODE} (`comment_then_set`: `gh pr comment --body-file <report.md>` then `bs review set` without `<report.md>`; `replace_placeholder`: `bs review set` with `<report.md>`)",
+      "transitions": [
+        { "trigger": "fix_verified", "target": "pass2_review" },
+        { "trigger": "fix_gate_red", "target": "finalize_followups" }
+      ]
+    },
+    "finalize_followups": {
+      "description": "Record follow-ups and deferred items into plans/follow-ups.md, commit and push if changed.",
+      "action": "run_command",
+      "rules_ref": "rules.md#finalize-followups",
+      "next": "{finalize_next}",
+      "transitions": [
+        { "trigger": "followups_done", "target": "update_pr_body" }
+      ]
+    },
+    "update_pr_body": {
+      "description": "Write review report via `bs review set` (or `gh pr comment` then `bs review set` if already gated).",
+      "action": "run_command",
+      "next": "write report to a temp file and apply PR_UPDATE_MODE (`replace_placeholder`: `bs review set` with `<report.md>`; `comment_then_set`: `gh pr comment --body-file <report.md>` then `bs review set` without `<report.md>`)",
+      "transitions": [
+        { "trigger": "status_passed", "target": "wait_ci" },
+        { "trigger": "status_blocked_by_defects", "target": "blocked_by_defects" }
+      ]
+    },
+    "wait_ci": {
+      "description": "Run `bs review ci` to wait for checks, update Gate line, and mark PR ready on pass.",
+      "action": "run_command",
+      "next_cmd": "\"{cli}\" review ci \"{branch}\" \"{passes_str}\"",
+      "next": "run `{next_cmd}` to wait for CI and mark the PR ready",
+      "transitions": [
+        { "trigger": "ci_passed", "target": "passed" },
+        { "trigger": "ci_blocked", "target": "blocked_by_ci" }
+      ]
+    },
+    "passed": {
+      "description": "PR passed review and CI and is marked ready.",
+      "action": "stop",
+      "terminal": true,
+      "next": "return the PR URL with REVIEW_STATUS=PASSED"
+    },
+    "blocked_by_defects": {
+      "description": "PR left in Draft due to unresolved defects or red fix gate.",
+      "action": "stop",
+      "terminal": true,
+      "next": "{blocked_next}"
+    },
+    "blocked_by_ci": {
+      "description": "PR left in Draft due to failing CI, conflict, or gh failure.",
+      "action": "stop",
+      "terminal": true,
+      "next": "leave the PR in Draft, alert the user (BLOCKED_BY_CI), and stop"
+    },
+    "pending_review": {
+      "description": "PR left in Draft because no fresh reviewer could be dispatched.",
+      "action": "stop",
+      "terminal": true,
+      "next": "leave the PR in Draft, tell the user reviewer is unreachable, and return REVIEW_STATUS=PENDING_REVIEW"
+    },
+    "already_ready": {
+      "description": "PR is already open and ready for merge.",
+      "action": "stop",
+      "terminal": true,
+      "next": "PR for {branch} is already open and ready; report PR URL and stop"
+    },
+    "merged": {
+      "description": "PR for this branch is already merged.",
+      "action": "stop",
+      "terminal": true,
+      "next": "PR for {branch} is already merged; report status and stop"
+    },
+    "closed": {
+      "description": "PR for this branch is closed.",
+      "action": "stop",
+      "terminal": true,
+      "next": "PR for {branch} is closed; report status and stop"
+    }
+  }
+}

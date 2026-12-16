@@ -1,13 +1,13 @@
 # Bootstrap Core Conventions
 
-Shared conventions referenced by all `bs-*` skills and role briefs. Writer rules live in `{{BS_CONVENTIONS_WRITER}}`; orchestrator dispatch, states, and CI rules live in `{{BS_DISPATCH}}`; rare recovery/resume paths live in `{{BS_RECOVERY}}`.
+Shared conventions referenced by all `bs-*` skills and role briefs. Writer rules live in `{{BS_CONVENTIONS_WRITER}}`; orchestrator dispatch and verify rules live in `{{BS_DISPATCH}}`.
 
 ## Terms
 Every `bs-*` doc and role brief uses these words and placeholders in exactly this sense.
 - **Notation**:
-  - `{{…}}`: filled in by `install.sh` (an installed doc, skill, script path, or model name).
+  - `{{…}}`: filled in by `install.sh` (an installed doc, role brief, skill, or CLI path).
   - `$VAR`: a shell variable or value from an earlier step (e.g. `$TARGET_REPO`, `$WORKING_BRANCH`, `$BASE_BRANCH`, `$PLAN_FILE`). Prompt input lines use plain key names on the left (`TARGET_REPO: $TARGET_REPO`, `BASE: origin/$BASE_BRANCH`, `PROBE_SKILL: …`).
-  - `<…>`: a value the agent fills in when running a step or building a prompt (`<BASE>` is the git ref or commit diffed against; in `/bs-loop`, `<BASE>` is `origin/$BASE_BRANCH`).
+  - `<…>`: a value the agent fills in when running a step or building a prompt (`<BASE>` is the git ref or commit diffed against; in `/bs-run loop`, `<BASE>` is `origin/$BASE_BRANCH`).
 - **Owned**: a defect whose repro runs through a function the diff adds or changes, or through newly written code in a file the diff creates. A function moved from another file with no line edited is not owned (`git blame -s -C5 -C5 <BASE>..HEAD -- <file>` prints each of its lines with a leading `^`). Reviewers judge against the diff under review. Writers take it as `git diff "$(git merge-base "origin/$BASE_BRANCH" HEAD)"`, which includes uncommitted edits; standalone `/bs-task` uses `git diff HEAD` plus its task commits.
 - **Behavioural**: wrong output, crash, broken build, valid input rejected, or invalid input accepted. Anything else (naming, comments, dead code, style) is a nit.
 - **Pre-existing**: fails the same way on `<BASE>` and lies outside the bug or feature the task or plan targets. An incomplete sibling of that bug or feature is never pre-existing.
@@ -18,7 +18,7 @@ Every `bs-*` doc and role brief uses these words and placeholders in exactly thi
 For every role brief (`Implementer`, `Defect Fixer`, `Code Reviewer (Pass 1)`, `Code Reviewer (Pass 2)`):
 - Never spawn or dispatch subagents; probe inline.
 - Put your entire reply in one final message.
-- **Never end your turn while a command is still running** (gates, `bs-commit`, tests, installs, probes): T3 Code treats turn-end as completion and drops your final reply. Never wait via `t3_background_wait` or a later system notification; if your tool backgrounds a command (e.g. a 10 s cap on pre-commit hooks), stay in-turn until it exits.
+- **Never end your turn while a command is still running** (gates, `bs commit`, tests, installs, probes): T3 Code treats turn-end as completion and drops your final reply. Never wait via `t3_background_wait` or a later system notification; if your tool backgrounds a command (e.g. a 10 s cap on pre-commit hooks), stay in-turn until it exits.
 - **Writers** (`Implementer`, `Defect Fixer`):
   - **Start check**: HEAD is `$WORKING_BRANCH` and the tree is a **Clean tree**, else stop and report. Install dependencies per **Dependencies** if needed.
   - Never push, amend, or rebase; the orchestrator pushes after verifying.
@@ -37,15 +37,16 @@ For every role brief (`Implementer`, `Defect Fixer`, `Code Reviewer (Pass 1)`, `
    - A checkout (yours or a helper's) fails with `already used by worktree at <path>` → stop.
    - Tell the user to continue there or free the branch (switch that worktree, or `git worktree remove <path>`), then re-run.
    - Never force it or use `--ignore-other-worktrees`.
-4. **Dependencies**: a fresh checkout (a worktree, or a `"{{BS_WORKTREE}}"` base) may lack installed deps (`<tool>: not found`).
+4. **Dependencies**: a fresh checkout (a worktree, or a `"{{BS_CLI}}" worktree` base) may lack installed deps (`<tool>: not found`).
    - Lockfile present but nothing installed (e.g. no `node_modules/`) → run the locked install (`AGENTS.md` **Commands**, else e.g. `npm ci`) before the first commit, gate, or probe.
    - Tool-managed binaries a gate command needs (e.g. Playwright browsers) → install them with the project's documented command (`AGENTS.md`, `README.md`, or `package.json` scripts). None documented → report it in your gate line (**Gate runs** (conventions-writer)), never skip the command silently.
    - Never add or upgrade deps.
 
 ## Helpers
-- The `bs-*` helper scripts (installed under `scripts/`, called by full path) do the mechanical steps; never redo their work by hand or work around them.
-- **On a non-zero exit**, a helper's last stderr line is `next: <action>`. Do exactly that action.
-- Commands that decide something (`bs-review-state ci`) print their `next:` line on stdout instead.
+- The unified CLI (`"{{BS_CLI}}"`, installed with `bs` on `~/.local/bin/bs`) drives the workflow state machine (`next`), renders worker prompts (`prompt`), and handles all mechanical git/plan/PR/review steps (`tree`, `branch`, `commit`, `worktree`, `diff`, `verify`, `gate`, `role`, `plan`, `pr`, `review`, `schema`). Never redo its work by hand or work around it.
+- Pass `--json` to any `bs` command for structured JSON output.
+- **On a non-zero exit**, `bs` prints `next: <action>` as its last stderr line (except `gate run`, which passes through the wrapped command's exit code). Do exactly that action.
+- Commands that decide something (`review ci`, `next`) print their `next:` line on stdout instead.
 
 ## Probes
 - **Location**: the host's scratch dir, or `$TARGET_REPO/.probes/` when a probe needs repo-relative imports. Never in source or test dirs (workflow: `/bs-probe`).
@@ -88,6 +89,6 @@ Follow **Audiences** (AGENTS.md), **Changelog** (AGENTS.md), and **Docs** (AGENT
    - **Before your final gate**, check every suspected defect you would report under `### Side Sightings` or `### Unconfirmed`, or that is behind a `### Deviations` entry, against **Owned**.
 2. **Any other defect**: isolate a one-line repro with `/bs-probe` before returning (at most two quick probes; do not debug or fix it).
    - Standalone `/bs-task`: record confirmed ones in the ledger above.
-   - Under `/bs-loop` (implementers, `Defect Fixer`): never edit `plans/follow-ups.md`. List them under `### Side Sightings` in your reply (repro + mechanism) for the review to classify.
+   - Under `/bs-run loop` (implementers, `Defect Fixer`): never edit `plans/follow-ups.md`. List them under `### Side Sightings` in your reply (repro + mechanism) for the review to classify.
 3. **Two probes fail to isolate it** (item 2 only; item 1 is probed until fixed or refuted): do not drop or paraphrase it. List the exact code and command that triggered it under `### Unconfirmed` in your reply.
    - `### Unconfirmed` holds only such suspected defects. Plan departures go under `### Deviations`, gate commands you could not run in your gate line (**Gate runs** (conventions-writer)), and other notes in the reply body.

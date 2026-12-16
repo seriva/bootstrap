@@ -1,36 +1,40 @@
 # Agentic Development Bootstrap
 
-A starter kit, workflow engine, and Docker runtime for building software autonomously with coding agents (Claude Code, Antigravity, OpenAI Codex, Pi, and Copilot).
+A workflow runner, project starter kit, and Docker setup for coding agents (Claude Code, Antigravity, Codex, Pi, and Copilot). It keeps agents testing, using fresh-context reviews, and checking CI instead of marking their own homework.
 
-1. **Project scaffold (`init.sh`)** — Sets up a repository with an agent rulebook (`AGENTS.md`), pre-commit quality gate (`lefthook`), CI, and a `plans/` workspace.
-2. **Global `bs-*` skills (`install.sh`)** — `/bs-plan`, `/bs-exec`, and `/bs-loop` for plan-to-PR automation, plus `/bs-probe`, `/bs-task`, and `/bs-review` for local ad-hoc work.
-3. **Turnkey agent container (`docker/`)** — An isolated server running **T3 Code**, web-based VS Code (`code-server`), and configurable worker CLIs with skills pre-installed.
+What is included:
+- **Workflow engine (`bs` CLI + JSON schemas + Markdown rules)**: Evaluates live git, plan, and PR state against declarative state machines so workflows stay resumable, inspectable, and customizable per repo.
+- **Built-in workflows (`./install.sh`)**: `/bs-plan` and `/bs-run` (`exec`, `loop`, `local-loop`) for planned or automated work, plus `/bs-probe`, `/bs-task`, and `/bs-review` for quick local changes.
+- **Project scaffold and rule sync (`init.sh`, `sync.sh`)**: Sets up `AGENTS.md`, pre-commit hooks (`lefthook`), CI, and `plans/`, and keeps shared rules synced across sibling repos.
+- **Docker server (`docker/`)**: Container running **T3 Code**, web VS Code (`code-server`), and worker CLIs pre-configured.
 
 ---
 
 ## Quick Start
 
-### 1. Choose Your Environment
+### 1. Install the tools
 
-#### Option A: Local Machine
-Requires `bash`, `git`, `python3`, and `gh` (for PR workflows).
+**Local machine** (requires `bash`, `git`, `python3`, and `gh` for PR workflows):
 
 ```bash
 cd ~/dev/bootstrap
 ./install.sh
 ```
-*Detects installed AI tools and copies the skills into each. Re-run `./install.sh` after pulling to update skills and prune retired ones.*
 
-#### Option B: Docker Agent Server
+This detects the AI tools you have installed and copies the `bs` command (`~/.local/bin/bs`), workflow schemas, role briefs, and slash commands. Re-run `./install.sh` after pulling updates to upgrade and remove old skills.
+
+**Docker server**:
+
 ```bash
 cd ~/dev/bootstrap/docker
 cp .env.example .env   # set PASSWORD in .env
 docker compose up -d
 docker compose exec agent t3-pair
 ```
-*Open the generated pairing URL to access T3 Code from your laptop or phone.*
 
-### 2. Scaffold a New Project
+Open the URL printed by `t3-pair` to use T3 Code from your laptop or phone.
+
+### 2. Initialize a repository
 
 ```bash
 # Continuous release (apps, sites, games, services)
@@ -39,114 +43,223 @@ docker compose exec agent t3-pair
 # Versioned release (libraries, compilers, packages with SemVer)
 ~/dev/bootstrap/init.sh ~/dev/my-lib --type versioned
 ```
-*Stops if any target file already exists; pass `--force` to overwrite.*
 
-### 3. Configure the Quality Gate
+`init.sh` stops if any target file already exists; pass `--force` to overwrite.
 
-1. Replace every `[PLACEHOLDER]` in `AGENTS.md` and `.github/workflows/ci.yml`, and trim `.github/dependabot.yml` if you don't use npm.
-2. Set your format, lint, and test commands in `lefthook.yml` (mirror them under **Commands** in `AGENTS.md`). Keep `extends: - lefthook-bootstrap.yml` for the shared commit-message check.
+### 3. Configure the pre-commit gate
+
+1. Replace every `[PLACEHOLDER]` in `AGENTS.md` and `.github/workflows/ci.yml` (and remove `.github/dependabot.yml` if you do not use npm).
+2. Add your format, lint, and test commands to `lefthook.yml` and mirror them under **Commands** in `AGENTS.md`. Keep `extends: - lefthook-bootstrap.yml` for the commit-message check.
 3. Install [lefthook](https://github.com/evilmartians/lefthook) (`lefthook install`) and [gitleaks](https://github.com/gitleaks/gitleaks) 8.19+.
 
-*The gate blocks commits until configured.*
+Commits stay blocked until your gate commands are filled in.
 
 ---
 
-## How the Agentic Workflow Works
+## How the Engine Works (`bs` + Schemas)
+
+```mermaid
+flowchart LR
+    User["You (/bs-run, /bs-review)"] --> Skill["Skill Driver (SKILL.md): auth, T3 Code dispatch, rule execution"]
+    Skill -->|"bs next / bs prompt"| CLI["bs CLI (engine + helpers)"]
+    Schemas["Flow Schemas (workflows/flows/<name>/ or .bootstrap/flows/<name>/)"] -->|"states, facts & verify"| CLI
+    Rules["Markdown Rules (rules.md inside each flow dir)"] -->|"rules_ref sections"| CLI
+    Roles["Role Briefs (workflows/roles/ or .bootstrap/roles/)"] -->|"worker briefs"| CLI
+    Truth["Live Ground Truth (git, plans/, PR body, XDG cache)"] -->|"capability facts"| CLI
+    CLI -->|"ACTION + VERIFY + NEXT_CMD + RULE + next:"| Skill
+    Skill -->|"delegate_task"| Workers["Fresh Workers"]
+    Workers -->|"commits, gates, findings"| Truth
+```
+
+- `bs next` reads live git state, `plans/`, PR bodies, and out-of-repo gate checkpoints (`${XDG_STATE_HOME:-~/.local/state}/bootstrap/runs/`) on every step, so interrupted runs resume cleanly without leaving temp files in your repo.
+- Dispatched workers read only their short `role-*.md` brief and shared conventions instead of orchestrator skills.
+- Every `bs` subcommand supports `--json` and ends errors with a `next: <action>` line instead of a Python traceback (`bs gate run` passes through the wrapped command's exit code directly).
+
+### Inspecting and debugging with `bs`
+
+You do not normally run `bs` by hand, since skills call it for you. These four commands are useful for checking status or debugging custom workflows (run `bs --help` for the full helper list):
+
+```bash
+bs next --workflow loop                 # Where bootstrap thinks this branch is right now
+bs plan state                           # Active plans and next unchecked phase
+bs schema --workflow loop --format mermaid
+bs schema --validate                    # Validate built-in and .bootstrap/flows/ files
+```
+
+---
+
+## Built-in Workflows
 
 ```mermaid
 flowchart TD
-    subgraph Guide["1. Guided Planning"]
+    subgraph Guide["1. Plan Before Coding"]
         DP["/bs-plan<br/>Probes & drafts plan"] --> DPreview["/bs-plan review<br/>Fresh session / model audit"]
         DPreview --> Plan["plans/…-plan.md<br/>Signed-off spec"]
     end
 
-    subgraph Auto["2. Autonomous Execution"]
-        Plan --> EP["/bs-exec<br/>Drives phase by phase"]
-        EP --> DL["/bs-loop<br/>TDD → Gates → 2-pass review → PR"]
+    subgraph Auto["2. Execution"]
+        Plan --> EP["/bs-run exec<br/>Runs phase by phase"]
+        EP --> DL["/bs-run loop<br/>TDD -> Gates -> 2-pass review -> PR"]
         DL -->|"Phase PR merged"| EP
         EP --> Final["Final PR into main"]
     end
 
-    DL -->|"Blocked after pass 2"| Human["Draft PR, human steps in"]
+    DL -->|"Unresolved after pass 2"| Human["Draft PR, you step in"]
     DL -.->|"Logs out-of-scope bugs"| FU["plans/follow-ups.md"]
-    FU -.->|"You run /bs-plan follow-ups"| DP
+    FU -.->|"Schedule later with /bs-plan follow-ups"| DP
 ```
 
-| Skill | Role | Output |
+| Command | When to use it | Result |
 | :--- | :--- | :--- |
-| **`/bs-plan`** | Probe the codebase, set scope boundaries, and split work into small TDD phases (`review` audits a draft; `follow-ups` schedules logged bugs) | Verified plan in `plans/` |
-| **`/bs-exec`** | Drive an approved plan phase by phase on `feat/<plan-slug>`, then open the final PR into the base branch | Reviewed phase PRs + final merge PR |
-| **`/bs-loop`** | Run a single phase or standalone task via T3 Code workers through TDD, gates, draft PR, 2-pass review, and CI | Tested, AI-reviewed, CI-verified PR |
-| **`/bs-task`** | Single-task local TDD implementation on your current branch (works inline in any tool; no PR) | Verified local changes |
-| **`/bs-review`** | Fresh-context, probe-verified AI review for local diffs, branches, or PRs (dispatched via T3 Code when available, otherwise run inline) | `High` / `Medium` / `Low` / `Out of Scope` report |
-| **`/bs-probe`** | Read-only root-cause investigation using throwaway probes in `.probes/` | Root cause, repro, and sibling checks |
+| `/bs-plan` | Multi-file features, bug clusters, and refactors (`review` audits a draft; `follow-ups` schedules logged bugs) | Verified plan in `plans/` |
+| `/bs-run exec` | Running an entire multi-phase plan on `feat/<plan-slug>` | One reviewed PR per phase, then one final PR |
+| `/bs-run loop` | Taking one phase or standalone task from failing test to ready PR | Tested, 2-pass reviewed, CI-checked PR |
+| `/bs-run local-loop` | Same fresh-context TDD + 2-pass review flow locally without `git push`, `gh`, or a PR | Tested, reviewed local branch |
+| `/bs-run <name>` | Running your own global or per-repo workflow schema | Executes custom workflows end to end |
+| `/bs-task` | Single-task TDD edit on your current branch (works with uncommitted edits; no PR) | Verified local changes |
+| `/bs-review` | Code review of uncommitted changes, a branch range, or a PR | `High`, `Medium`, `Low`, `Out of Scope` report |
+| `/bs-probe` | Read-only debugging to confirm root cause before changing files | Root cause, repro, and affected callers |
 
-> [!NOTE]
-> Agents never commit on their own. Invoking `/bs-loop` or `/bs-exec` authorizes branching, committing, pushing, and managing PRs per the workflow rules.
+Agents never commit on their own. Invoking `/bs-run` grants permission to branch, commit, push, and manage PRs according to that workflow.
 
-### 1. `/bs-plan` — Probe Before You Build
-Empirically probes the codebase to prove every gap before drafting architecture, scope boundaries, and atomic TDD phases. Interactive: stops on design trade-offs, and you commit the plan before running `/bs-exec`.
+### 1. Plan first with `/bs-plan`
+Probes the repo before drafting architecture notes, scope boundaries, and small TDD tasks. Stops if there is an open trade-off for you to decide, and waits for you to commit the plan before running execution.
 
 ```text
 /bs-plan Add WebSocket reconnection with exponential backoff
-/bs-plan in gofront: Implement the encoding/csv stdlib package
-/bs-plan review plans/v1.8.0/portable-go-plan.md       # Audit in a fresh session/model
-/bs-plan follow-ups plans/v1.8.0/portable-go-plan.md   # Re-probe & schedule logged bugs
+/bs-plan in my-app: Support OAuth PKCE login
+/bs-plan review plans/v1.8.0/auth-plan.md
+/bs-plan follow-ups plans/v1.8.0/auth-plan.md
 ```
 
-### 2. `/bs-exec` — Phase-by-Phase Execution
-Runs `/bs-loop` for each unchecked phase on `feat/<plan-slug>` (resuming cleanly if interrupted), then syncs with the base branch, marks the plan complete, and opens the final PR.
+### 2. Run multi-phase plans with `/bs-run exec`
+Runs each unchecked phase in order, resumes open phase PRs cleanly if interrupted, merges updates from `main`, marks the plan complete, and opens the final PR:
 
 ```text
-/bs-exec plans/v1.8.0/portable-go-plan.md
-/bs-exec --auto plans/v1.8.0/portable-go-plan.md       # Auto-merges passing phase PRs
+/bs-run exec plans/v1.8.0/auth-plan.md
+/bs-run exec --auto plans/v1.8.0/auth-plan.md     # Auto-merges passing phase PRs
 ```
-- Requires a clean working tree (stops and lists uncommitted files rather than touching them).
-- Halts and leaves the PR in Draft on `BLOCKED_BY_DEFECTS`, `BLOCKED_BY_CI`, or `PENDING_REVIEW` — even with `--auto`.
+If your working tree is dirty, `/bs-run exec` stops and lists the files instead of touching them. Even with `--auto`, it halts if a phase PR is blocked by unresolved bugs, failing CI, or an unreachable reviewer.
 
-### 3. `/bs-loop` — From Failing Test to Reviewed PR
-Drives one phase or standalone task end-to-end inside T3 Code:
+### 3. Deliver a task or phase with `/bs-run loop` or `/bs-run local-loop`
+Runs inside **T3 Code** using separate fresh-context workers so the reviewer never shares the implementer's context:
 
-1. **TDD & Gate:** Dispatches a fresh `Implementer`, runs the full quality gate, and updates `CHANGELOG.md` / docs when behavior changes.
-2. **Draft PR & 2-Pass Review:** Pushes the branch, opens a draft PR, and runs `/bs-review` in a fresh context with `.probes/`. `High`/`Medium` findings get one fix turn followed by a new Pass 2 reviewer; unresolved defects leave the PR in Draft (`BLOCKED_BY_DEFECTS`) until you step in or grant another fix turn.
-3. **Triage & Follow-ups:** Out-of-scope bugs, unfixed behavioral nits, and unrelated pre-existing bugs are logged automatically to `plans/follow-ups.md` instead of pausing. Even under `--auto`, you are asked before keeping loosened checks or deferring newly introduced blocking bugs.
-4. **CI Gate:** Waits for remote CI on every PR (including phase PRs) before marking it ready.
+1. Creates a `<type>/<task-slug>` branch if you start on `main`, runs a fresh implementer with TDD, and verifies commits and gates.
+2. Runs an independent Pass 1 review backed by runnable probes. Real blocking issues get up to one automatic fix turn and a fresh Pass 2 check; unresolved defects stop and leave the PR in Draft.
+3. Logs unrelated bugs in `plans/follow-ups.md` with repros instead of expanding the diff. It still asks you before keeping weakened checks or deferring newly introduced bugs.
+4. `loop` pushes, opens a Draft PR, writes the review report, and waits for GitHub CI before marking it ready. `local-loop` skips `git push` and `gh` and finishes on your local branch.
 
-### 4. Ad-Hoc Local Workflow (`/bs-probe`, `/bs-task`, `/bs-review`)
-Fast local iteration without plans, draft PRs, or clean-tree requirements:
+```text
+/bs-run loop Fix race condition in session cleanup
+/bs-run local-loop Fix race condition in session cleanup
+```
+
+### 4. Quick local work (`/bs-probe`, `/bs-task`, `/bs-review`)
+For everyday edits on your current branch with no clean-tree check or PR:
 
 ```text
 /bs-probe Why does config merge drop nested overrides?
 /bs-task Fix nested config merge in loader.go
-/bs-review                    # Branch commits + uncommitted changes
-/bs-review #42                # A pull request
-/bs-review main...feat/x      # A branch range
-/bs-review --pairing          # Review with another provider
+/bs-review                    # Local commits + uncommitted changes
+/bs-review #42                # Pull request #42
+/bs-review main...feat/x      # Branch range
+/bs-review --pairing          # Review with a second provider/model
 ```
-`/bs-task` commits only when asked (and only its own files), while `/bs-review` warns without undoing anything if your tree changes mid-review.
+`/bs-task` commits only when asked (and only its own files), and `/bs-review` warns without modifying anything if your tree changes during review.
 
-### Multi-Model Pairing
-Pair different model families across implementation and review so the reviewer doesn't share the implementer's blind spots:
+### Pairing different models
+You can split implementation and review across different providers so one model checks the other's work:
 
 ```text
-/bs-loop --pairing Fix race condition in session cleanup
-/bs-loop --implementer=claude --reviewer=agy --reviewer-model=gemini-4-hydrogen Fix race condition in session cleanup
-/bs-exec --auto --pairing plans/v1.8.0/portable-go-plan.md
+/bs-run loop --pairing Fix race condition in session cleanup
+/bs-run loop --implementer=claude --reviewer=agy --reviewer-model=gemini-4-hydrogen Fix race condition in session cleanup
+/bs-run exec --auto --pairing plans/v1.8.0/auth-plan.md
 ```
 
-- **Routing:** `--pairing` keeps your current tool as implementer and picks the first other available provider (`claude`, `agy`, `codex`, then `pi`) as reviewer. Orchestrated workflows (`/bs-exec`, `/bs-loop`, `/bs-review`) require **T3 Code (`delegate_task`)**; outside T3 Code, use `/bs-plan`, `/bs-task`, and `/bs-probe`.
-- **Defaults & Fix Escalation:** Paired defaults (`claude-sonnet-5-5`, `gemini-4-hydrogen`, `gpt-6.1-terra`, `strata/qwen4-35b-a3b-gsq-rco-iq3_xxs` for Pi) and automatic fix-turn escalation models (`claude-opus-5-5`, `gemini-4-neon`, `gpt-6.2-sol`) live in `workflows/shared/models.env`. Override or disable any model locally in `${XDG_CONFIG_HOME:-~/.config}/bootstrap/models.env` and re-run `./install.sh`:
-  ```sh
-  BS_MODEL_AGY="<model-id>"     # also BS_MODEL_CLAUDE, BS_MODEL_CODEX, BS_MODEL_PI
-  BS_FIX_MODEL_CLAUDE=""        # empty disables fix escalation (also _AGY, _CODEX, _PI)
-  ```
-- **No silent swaps:** Unavailable requested models stop and report instead of falling back quietly (only automatic fix escalation falls back to the normal model with a note in chat).
+`--pairing` keeps your current tool as implementer and picks the first other reachable provider (`claude`, `agy`, `codex`, then `pi`) as reviewer. Orchestrated runs (`/bs-run exec`, `/bs-run loop`, `/bs-run local-loop`, and T3 Code `/bs-review`) require **T3 Code (`delegate_task`)**. Outside T3 Code, use `/bs-plan`, `/bs-task`, standalone `/bs-review`, and `/bs-probe`.
+
+Default models and fix-escalation models live in `workflows/shared/models.env`. To override them locally, create `${XDG_CONFIG_HOME:-~/.config}/bootstrap/models.env` and re-run `./install.sh`:
+
+```sh
+BS_MODEL_AGY="<model-id>"     # also BS_MODEL_CLAUDE, BS_MODEL_CODEX, BS_MODEL_PI
+BS_FIX_MODEL_CLAUDE=""        # empty disables fix escalation (also _AGY, _CODEX, _PI)
+```
+
+Explicitly requested providers or models never swap silently; if one is unavailable, the run stops and tells you.
 
 ---
 
-## Plans, Rules & Multi-Repo Sync
+## Custom Workflows
 
-Agent planning artifacts live in `plans/`, keeping `README.md`, `docs/`, and `CHANGELOG.md` in plain prose for human readers:
+You can add a new workflow or override a built-in one in a dedicated folder without editing Python or creating a new skill:
+
+- Per-repository flow: `<repo>/.bootstrap/flows/<name>/workflow.json` (takes priority over global flows of the same name)
+- Per-repository rules: `<repo>/.bootstrap/flows/<name>/rules.md` (referenced via `"rules_ref": "rules.md#<section>"` as bullet lists under `## <section>`)
+- Per-repository roles: `<repo>/.bootstrap/roles/role-<role>.md` (set `"route_role": "implementer" | "fixer" | "reviewer"` in the state)
+- Global flows & rules: `workflows/flows/<name>/workflow.json` and `rules.md` (deployed by `./install.sh`)
+
+For example, `<repo>/.bootstrap/flows/hotfix/workflow.json` defines an approval-gated release check:
+
+```json
+{
+  "$schema": "../workflow.schema.json",
+  "schema_version": 1,
+  "name": "hotfix",
+  "facts": ["git", "pr"],
+  "start_state": "gate_check",
+  "rules": [
+    "Keep the hotfix minimal; log unrelated cleanup in plans/follow-ups.md."
+  ],
+  "states": {
+    "gate_check": {
+      "description": "Check whether the hotfix is approved",
+      "action": "evaluate",
+      "transitions": [
+        { "trigger": "approved", "target": "ship", "when": { "approved": true } },
+        { "trigger": "need_approval", "target": "wait_approval", "when": {} }
+      ]
+    },
+    "wait_approval": {
+      "description": "Wait for human approval",
+      "action": "ask_user",
+      "next": "ask the user to approve the hotfix on {branch}, then re-run with --fact approved=true",
+      "transitions": [
+        { "trigger": "approved", "target": "ship" }
+      ]
+    },
+    "ship": {
+      "description": "Ready to ship",
+      "action": "stop",
+      "terminal": true,
+      "next": "push {branch} and open PR against {base}"
+    }
+  }
+}
+```
+
+Validate and run it via `/bs-run hotfix` (or inspect it with `bs`):
+
+```bash
+bs schema --schema .bootstrap/flows/hotfix/workflow.json --validate
+bs next --workflow hotfix
+bs next --workflow hotfix --fact approved=true
+```
+
+| Field | What it does |
+| :--- | :--- |
+| `facts` | Live data `bs next` collects first: `none` (no git/GitHub calls), `git`, `pr`, `plan`, or `diff` (combine in an array, e.g. `["git", "pr"]`). |
+| `states` / `transitions` | State graph. Transitions with `when` route automatically top-to-bottom; transitions without `when` document the step edge after an action finishes. |
+| `rules_ref` / `rules` | Markdown section reference (`"rules.md#<section>"`) or short inline list printed as `RULE` lines whenever that state is active. |
+| `emit` / `emit_optional` | Workflow-wide default `KEY=value` outputs inherited by every state; states add or override keys as needed (`emit_optional` omits empty values). |
+| `role` / `verify` | Built-in role (`implementer`, `fixer`, `reviewer`, `verifier`) or `.bootstrap/roles/role-<name>.md`, plus optional `"verify": "writer"` or `"readonly"`. |
+
+Every field is documented with inline hover tooltips and autocomplete in [workflows/flows/workflow.schema.json](workflows/flows/workflow.schema.json) when you include `"$schema"`.
+
+---
+
+## Plans, Rules, and Multi-Repo Sync
+
+Agent plans stay under `plans/`, keeping `README.md`, `docs/`, and `CHANGELOG.md` focused on human readers:
 
 ```text
 Versioned (Libraries / Compilers):       Continuous (Apps / Sites / Services):
@@ -160,33 +273,34 @@ plans/                                   plans/
     websocket-support-plan.md
 ```
 
-- **`AGENTS.md` is the single source of truth:** Part 1 holds universal rules; Part 2 holds project commands and architecture. `CLAUDE.md` and `.github/copilot-instructions.md` bridge to it.
-- **Sync sibling repos with `sync.sh`:**
-  ```bash
-  ./sync.sh             # Sync every sibling repo in ~/dev with a bootstrap AGENTS.md
-  ./sync.sh --dry-run   # Preview without writing
-  ./sync.sh --check     # Exit 1 on drift (CI / gate mode)
-  ./sync.sh ~/dev/app   # Target specific repositories
-  ```
-  Propagates `AGENTS.md` Part 1, bridge files, `plans/template.md`, `lefthook-bootstrap.yml`, and the managed `.gitignore` block without touching project-specific Part 2 rules, `lefthook.yml`, or repos without Part 1.
+`AGENTS.md` is split into two parts: Part 1 is shared across bootstrapped repos, and Part 2 holds repo-specific commands and notes. `CLAUDE.md` and `.github/copilot-instructions.md` point to it.
+
+```bash
+./sync.sh             # Sync every sibling repo in ~/dev with a bootstrap AGENTS.md
+./sync.sh --dry-run   # Preview changes without writing
+./sync.sh --check     # Exit 1 if anything drifted (useful in CI)
+./sync.sh ~/dev/app   # Target specific repositories
+```
+
+`sync.sh` updates `AGENTS.md` Part 1, tool bridges, `plans/template.md`, `lefthook-bootstrap.yml`, and the managed `.gitignore` block while leaving your Part 2 rules and `lefthook.yml` alone.
 
 ---
 
-## Supported Tools & Harnesses
+## Supported Tools
 
-| Tool / CLI | Skill Location | Orchestrated Roles (`/bs-exec`, `/bs-loop`, `/bs-review`) |
+| Tool / CLI | Skill Location | Supported Modes |
 | :--- | :--- | :--- |
-| **Google Antigravity (`agy`)** | `~/.gemini/config/skills/` | T3 Code (`delegate_task`) worker & orchestrator |
-| **Claude Code (`claude`)** | `~/.claude/skills/` & `~/.claude/commands/` | T3 Code (`delegate_task`) worker & orchestrator |
-| **OpenAI Codex (`codex`)** | `~/.codex/skills/` | T3 Code (`delegate_task`) worker & orchestrator |
-| **Pi (`pi`)** | `~/.pi/agent/skills/` & `~/.pi/agent/prompts/` | T3 Code (`delegate_task`) worker & orchestrator |
-| **GitHub Copilot / VS Code (`code`)** | User prompt files (`.prompt.md`) | Local inline skills (`/bs-plan`, `/bs-task`, `/bs-probe`) |
+| Google Antigravity (`agy`) | `~/.gemini/config/skills/` | T3 Code orchestration (`/bs-run`, `/bs-review`) + local inline tools |
+| Claude Code (`claude`) | `~/.claude/skills/` and `~/.claude/commands/` | T3 Code orchestration (`/bs-run`, `/bs-review`) + local inline tools |
+| OpenAI Codex (`codex`) | `~/.codex/skills/` | T3 Code orchestration (`/bs-run`, `/bs-review`) + local inline tools |
+| Pi (`pi`) | `~/.pi/agent/skills/` and `~/.pi/agent/prompts/` | T3 Code orchestration (`/bs-run`, `/bs-review`) + local inline tools |
+| GitHub Copilot / VS Code (`code`) | User prompt files (`.prompt.md`) | Local inline tools (`/bs-plan`, `/bs-task`, standalone `/bs-review`, `/bs-probe`) |
 
 ---
 
 ## Docker Agent Server (`docker/`)
 
-Isolated container combining **T3 Code**, **code-server**, and configurable worker CLIs with skills pre-installed.
+Container combining **T3 Code**, **code-server**, and configurable worker CLIs:
 
 ```env
 CODE_SERVER_HOST_PORT=8002           # Host port for VS Code web (default 8080)
@@ -197,8 +311,7 @@ T3_BASE_URL=http://my-host.lan:8012  # URL minted in t3-pair links
 ENABLED_WORKERS=claude,codex,agy,pi  # claude, codex, agy, pi, all
 ```
 
-- **Security:** Binds to `127.0.0.1` by default and refuses to start without `PASSWORD` (or `HASHED_PASSWORD`, unless `CODE_SERVER_AUTH=none`).
-- **Maintenance:** Add a worker with `docker compose exec agent harness-install codex`, upgrade in-place with `./upgrade.sh` (or `agent-upgrade` inside the container), or rebuild clean with `./rebuild.sh`.
+It binds to `127.0.0.1` by default and refuses to start without `PASSWORD` (or `HASHED_PASSWORD`, unless `CODE_SERVER_AUTH=none`). You can add a worker with `docker compose exec agent harness-install codex`, upgrade in-place with `./upgrade.sh` (or `agent-upgrade` inside the container), or rebuild clean with `./rebuild.sh`.
 
 ---
 
@@ -206,22 +319,18 @@ ENABLED_WORKERS=claude,codex,agy,pi  # claude, codex, agy, pi, all
 
 ```text
 bootstrap/
-├── docker/             Turnkey agent container (T3 Code, code-server, workers, upgrade scripts)
-├── scaffold/           Starter files copied into new projects by init.sh
 ├── workflows/          Everything install.sh deploys machine-wide
-│   ├── skills/         Global bs-* skills (bs-plan, bs-exec, bs-loop, bs-task, bs-review, bs-probe)
-│   └── shared/         Shared conventions, role briefs, models.env, and helper scripts
-│       ├── conventions-core.md    Core worker rules (terms, probes, people docs, follow-ups)
-│       ├── conventions-writer.md  Writer rules (implementation, gates, safe commits)
-│       ├── dispatch.md            Orchestrator dispatch, states, verification, and CI
-│       ├── recovery.md            On-demand resume, user-granted fix turn, docs-only fast path
-│       ├── role-*.md              Short briefs per worker role (implementer, fixer, reviewer, verifier)
-│       ├── scripts/               Bash & Python helpers (git, gates, review checks, PR/CI state, routing)
-│       └── models.env             Default paired and fix-escalation models
-├── install.sh          Installs skills, shared docs, and helper scripts across detected AI tools
+│   ├── cli/            Unified `bs` CLI (`schema`, `next`, `prompt`, and git/plan/PR helpers)
+│   ├── flows/          Co-located workflow folders (`<name>/workflow.json` + `rules.md`, plus `workflow.schema.json`)
+│   ├── roles/          Built-in worker role briefs (`role-*.md`)
+│   ├── skills/         Global slash commands (`bs-plan`, `bs-run`, `bs-task`, `bs-review`, `bs-probe`)
+│   └── shared/         Shared convention docs and default `models.env`
+├── docker/             Agent container (T3 Code, code-server, workers, upgrade scripts)
+├── scaffold/           Starter files copied into new repositories by `init.sh`
+├── install.sh          Installs `bs`, schemas, shared docs, and skills across detected AI tools
 ├── init.sh             Scaffolds a new project (--type continuous|versioned)
 ├── sync.sh / sync.py   Synchronizes shared rules across sibling repositories
-├── tests/              Lint (bash -n, ShellCheck, Python syntax), smoke tests, and helper script tests
+├── tests/              Lint (`bash -n`, ShellCheck, Python syntax), smoke tests, and CLI/unit tests
 ├── .github/workflows/  CI for this repository
-└── AGENTS.md           Agent guide for this repository
+└── AGENTS.md           Project guide for coding agents
 ```

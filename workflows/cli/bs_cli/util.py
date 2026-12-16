@@ -1,0 +1,212 @@
+"""Shared utilities: error contract, git/gh wrappers, config/path loaders, output formatting."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from typing import Any
+
+CLI_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+PROVIDERS = ("claude", "agy", "codex", "pi")
+
+
+class BsError(Exception):
+    """Controlled CLI error that prints a message and a final `next:` line without a traceback."""
+
+    def __init__(self, code: int, message: str = "", next_action: str = "") -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.next_action = next_action
+
+
+def fail(code: int, message: str = "", next_action: str = "") -> None:
+    """Raise a controlled BsError."""
+    raise BsError(code, message, next_action)
+
+
+def run_cmd(
+    args: list[str],
+    cwd: str | None = None,
+    env: dict[str, str] | None = None,
+    input_bytes: bytes | None = None,
+    text: bool = True,
+) -> subprocess.CompletedProcess[Any]:
+    """Run a subprocess, capturing stdout and stderr."""
+    merged_env = None
+    if env is not None:
+        merged_env = os.environ.copy()
+        merged_env.update(env)
+    if text:
+        return subprocess.run(
+            args,
+            cwd=cwd,
+            env=merged_env,
+            input=input_bytes.decode("utf-8", errors="replace") if input_bytes is not None else None,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+        )
+    return subprocess.run(
+        args,
+        cwd=cwd,
+        env=merged_env,
+        input=input_bytes,
+        capture_output=True,
+    )
+
+
+def run_git(
+    args: list[str],
+    cwd: str | None = None,
+    env: dict[str, str] | None = None,
+    input_bytes: bytes | None = None,
+    text: bool = True,
+    missing_code: int = 2,
+    missing_next: str = "fix the call (ensure git is installed on PATH), then retry",
+) -> subprocess.CompletedProcess[Any]:
+    """Run a git command, turning missing git binary into a controlled BsError."""
+    try:
+        return run_cmd(["git", *args], cwd=cwd, env=env, input_bytes=input_bytes, text=text)
+    except OSError as exc:
+        raise BsError(missing_code, f"failed to run git: {exc}", missing_next) from exc
+
+
+def run_gh(
+    args: list[str],
+    cwd: str | None = None,
+    missing_code: int = 3,
+    missing_next: str = "gh failed (error above): retry once; if it fails again, stop and report the error",
+) -> subprocess.CompletedProcess[str]:
+    """Run a gh command, turning missing gh binary into a controlled BsError."""
+    try:
+        return run_cmd(["gh", *args], cwd=cwd, text=True)
+    except OSError as exc:
+        raise BsError(missing_code, f"failed to run gh: {exc}", missing_next) from exc
+
+
+def repo_root(
+    cwd: str | None = None,
+    prefix: str = "bs",
+    next_action: str = "fix the call as the error or usage above says (run it inside the target repo), then retry",
+) -> str:
+    """Return physical or git-reported top-level repo path, or raise BsError(2)."""
+    chk = run_git(["rev-parse", "--is-inside-work-tree"], cwd=cwd)
+    if chk.returncode != 0:
+        raise BsError(2, f"{prefix}: not inside a git work tree", next_action)
+    top = run_git(["rev-parse", "--show-toplevel"], cwd=cwd)
+    if top.returncode != 0 or not top.stdout.strip():
+        raise BsError(2, f"{prefix}: failed to locate git repository root", next_action)
+    return top.stdout.strip()
+
+
+def has_ref(ref: str, cwd: str, kind: str = "commit") -> bool:
+    """Check if `<ref>^{<kind>}` resolves in git."""
+    suffix = f"^{{{kind}}}" if kind else ""
+    res = run_git(["rev-parse", "-q", "--verify", f"{ref}{suffix}"], cwd=cwd)
+    return res.returncode == 0
+
+
+def _parse_env_file(path: str, target: dict[str, str]) -> None:
+    with open(path, "r", encoding="utf-8") as f:
+        for raw in f:
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", line)
+            if not m:
+                continue
+            key, val = m.group(1), m.group(2).strip()
+            if len(val) >= 2 and ((val[0] == '"' and val[-1] == '"') or (val[0] == "'" and val[-1] == "'")):
+                val = val[1:-1]
+            target[key] = val
+
+
+def load_models() -> dict[str, str]:
+    """Load default and overridden model configuration."""
+    models: dict[str, str] = {}
+    installed_env = os.path.join(CLI_DIR, "models.env")
+    repo_env = os.path.join(os.path.dirname(CLI_DIR), "shared", "models.env")
+    if os.path.isfile(installed_env):
+        _parse_env_file(installed_env, models)
+    elif os.path.isfile(repo_env):
+        _parse_env_file(repo_env, models)
+
+    override = os.environ.get("BS_MODELS_ENV", "")
+    if override:
+        if not os.path.isfile(override):
+            raise BsError(
+                2,
+                f"bs role resolve: BS_MODELS_ENV not found: {override}",
+                "fix BS_MODELS_ENV path and retry",
+            )
+        _parse_env_file(override, models)
+
+    for p in PROVIDERS:
+        up = p.upper()
+        models.setdefault(f"BS_MODEL_{up}", "none")
+        fix_key = f"BS_FIX_MODEL_{up}"
+        if not models.get(fix_key):
+            models[fix_key] = "none"
+    return models
+
+
+def load_paths() -> dict[str, Any]:
+    """Load installed doc/skill/flow/role paths from paths.json, or fall back to source repo layout."""
+    workflows_dir = os.path.dirname(CLI_DIR)
+    env_flows = os.environ.get("BS_FLOWS_DIR", "")
+    env_roles = os.environ.get("BS_ROLES_DIR", "")
+    paths_json = os.path.join(CLI_DIR, "paths.json")
+    if os.path.isfile(paths_json):
+        with open(paths_json, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        share_dir = data.get("share_dir", os.path.dirname(CLI_DIR))
+        if env_flows:
+            data["flows_dir"] = env_flows
+        elif "flows_dir" not in data:
+            data["flows_dir"] = os.path.join(share_dir, "flows")
+        if env_roles:
+            data["roles_dir"] = env_roles
+        elif "roles_dir" not in data:
+            data["roles_dir"] = os.path.join(share_dir, "roles")
+        return data
+
+    shared_dir = os.path.join(workflows_dir, "shared")
+    roles_dir = env_roles or os.path.join(workflows_dir, "roles")
+    skills_dir = os.path.join(workflows_dir, "skills")
+    flows_dir = env_flows or os.path.join(workflows_dir, "flows")
+    docs: dict[str, str] = {}
+    for directory in (shared_dir, roles_dir):
+        if os.path.isdir(directory):
+            for name in sorted(os.listdir(directory)):
+                if name.endswith(".md"):
+                    docs[name[:-3]] = os.path.join(directory, name)
+    skills: dict[str, str] = {}
+    if os.path.isdir(skills_dir):
+        for name in sorted(os.listdir(skills_dir)):
+            skill_md = os.path.join(skills_dir, name, "SKILL.md")
+            if os.path.isfile(skill_md):
+                skills[name] = skill_md
+    return {
+        "cli": os.path.join(CLI_DIR, "bs"),
+        "share_dir": shared_dir,
+        "flows_dir": flows_dir,
+        "roles_dir": roles_dir,
+        "docs": docs,
+        "skills": skills,
+        "hosts": {},
+    }
+
+
+def strip_md_wrappers(text: str) -> str:
+    """Strip surrounding whitespace and paired/outer markdown emphasis/backticks."""
+    return re.sub(r"^[*_`]+|[*_`]+$", "", text.strip()).strip()
+
+
+def print_json(payload: Any) -> None:
+    """Print JSON payload to stdout with trailing newline."""
+    sys.stdout.write(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")

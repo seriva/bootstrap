@@ -1,0 +1,240 @@
+{
+  "$schema": "../workflow.schema.json",
+  "schema_version": 1,
+  "name": "exec",
+  "facts": ["plan"],
+  "start_state": "select_plan",
+  "rules_ref": "rules.md#workflow",
+  "emit_optional": {
+    "PLAN_FILE": "{plan_file}",
+    "PLAN_SLUG": "{plan_slug}",
+    "PLAN_BRANCH": "{plan_branch}",
+    "PLAN_STATE": "{plan_state_line}",
+    "BASE_BRANCH": "{base_branch}",
+    "PHASE": "{phase}",
+    "PHASE_NAME": "{phase_name}",
+    "PHASE_BRANCH": "{phase_branch}",
+    "DRIFT": "{drift}",
+    "PR_STATE": "{pr_state}",
+    "PR_GATE": "{pr_gate}"
+  },
+  "states": {
+    "select_plan": {
+      "description": "Resolve target plan file (explicit argument or sole active plan).",
+      "action": "evaluate",
+      "transitions": [
+        {
+          "trigger": "dirty_tree",
+          "target": "phase_blocked",
+          "when": { "dirty": true },
+          "set": {
+            "blocked_next": "working tree is dirty (or .probes/ exists): stop and list the paths without touching them"
+          }
+        },
+        {
+          "trigger": "no_active_plan",
+          "target": "plan_closed",
+          "when": { "plan_missing": true },
+          "set": {
+            "closed_next": "no active plan found under plans/; run /bs-plan to create one first"
+          }
+        },
+        {
+          "trigger": "multiple_active_plans",
+          "target": "ask_plan",
+          "when": { "active_plan_count": { "gt": 1 } }
+        },
+        {
+          "trigger": "plan_already_closed",
+          "target": "plan_closed",
+          "when": { "plan_state": "closed" },
+          "set": {
+            "closed_next": "plan {plan_file} is already completed/closed; report and stop"
+          }
+        },
+        {
+          "trigger": "need_plan_branch",
+          "target": "setup_plan_branch",
+          "when": { "on_plan_branch": false }
+        },
+        {
+          "trigger": "plan_selected",
+          "target": "check_plan_state",
+          "when": { "on_plan_branch": true }
+        }
+      ]
+    },
+    "ask_plan": {
+      "description": "Ask user which active plan to execute.",
+      "action": "ask_user",
+      "emit": {
+        "ACTIVE_PLANS": "{active_plans}"
+      },
+      "next": "multiple active plans found ({active_plans_disp}); ask the user which plan to execute",
+      "transitions": [
+        { "trigger": "plan_chosen", "target": "setup_plan_branch" }
+      ]
+    },
+    "setup_plan_branch": {
+      "description": "Run `bs plan branch <plan-file>` to check out or create feat/<plan-slug>.",
+      "action": "run_command",
+      "next_cmd": "\"{cli}\" plan branch \"{plan_file}\"",
+      "next": "run `{next_cmd}` to check out or create `{plan_branch}` and mark the plan In Progress",
+      "transitions": [
+        { "trigger": "branch_ready", "target": "check_plan_state" }
+      ]
+    },
+    "check_plan_state": {
+      "description": "Check `bs plan state`, drift, and any open phase PR.",
+      "action": "evaluate",
+      "transitions": [
+        {
+          "trigger": "plan_closed",
+          "target": "plan_closed",
+          "when": { "plan_state": "closed" },
+          "set": {
+            "closed_next": "plan {plan_file} is already completed/closed; report and stop"
+          }
+        },
+        {
+          "trigger": "plan_finishing",
+          "target": "finalize_plan",
+          "when": { "plan_state": "finishing" }
+        },
+        {
+          "trigger": "phase_pr_ready_auto",
+          "target": "auto_merge_phase",
+          "guard": "--fact auto=true",
+          "when": { "pr_state": "ready", "auto": true }
+        },
+        {
+          "trigger": "phase_pr_ready_manual",
+          "target": "awaiting_human_merge",
+          "when": { "pr_state": "ready" }
+        },
+        {
+          "trigger": "phase_pr_in_review",
+          "target": "run_phase_loop",
+          "when": { "pr_state": { "in": ["in-review", "fix-used"] } },
+          "set": {
+            "RESUME": "true",
+            "loop_extra_flags": "",
+            "loop_next": "open phase PR for `{phase_branch}` is `{pr_state}`: never re-implement; check out and pull `{phase_branch}`, then resume `/bs-run loop` via `bs next --workflow loop`"
+          }
+        },
+        {
+          "trigger": "phase_pr_blocked_granted",
+          "target": "run_phase_loop",
+          "guard": "--fact user_granted=true",
+          "when": { "pr_state": "gated", "pr_gate": "BLOCKED_BY_DEFECTS", "user_granted": true },
+          "set": {
+            "RESUME": "true",
+            "USER_GRANTED": "true",
+            "loop_extra_flags": " --fact user_granted=true",
+            "loop_next": "check out and pull `{phase_branch}` and run the user-granted Fix Turn + finalize via `bs next --workflow loop --fact user_granted=true`"
+          }
+        },
+        {
+          "trigger": "phase_pr_gated_blocked",
+          "target": "phase_blocked",
+          "when": { "pr_state": "gated" },
+          "set": {
+            "blocked_next": "phase PR for `{phase_branch}` is gated (`{pr_gate}`); report the PR URL and state, and stop"
+          }
+        },
+        {
+          "trigger": "phase_pr_draft_blocked",
+          "target": "phase_blocked",
+          "when": { "pr_state": "draft" },
+          "set": {
+            "blocked_next": "phase PR for `{phase_branch}` is in state `{pr_state}`; report the PR URL and state, and stop"
+          }
+        },
+        {
+          "trigger": "phase_ready_to_run",
+          "target": "run_phase_loop",
+          "when": { "pr_state": { "in": ["none", "merged", "closed"] } },
+          "set": {
+            "RESUME": "false",
+            "loop_extra_flags": "",
+            "loop_next": "run `/bs-run loop` for Phase {phase} on `{phase_branch}` against `{plan_branch}`{drift_note}"
+          }
+        }
+      ]
+    },
+    "run_phase_loop": {
+      "description": "Execute `/bs-run loop` for Phase N (or resume an open in-review phase PR).",
+      "action": "run_workflow",
+      "rules_ref": "rules.md#run-phase-loop",
+      "next_cmd": "\"{cli}\" next --workflow loop --branch \"{phase_branch}\" --base \"{plan_branch}\" --plan \"{plan_file}\" --phase \"{phase}\"{loop_extra_flags}",
+      "next": "{loop_next}",
+      "transitions": [
+        { "trigger": "loop_finished", "target": "phase_gate" }
+      ]
+    },
+    "phase_gate": {
+      "description": "Evaluate phase PR REVIEW_STATUS and CI result.",
+      "action": "run_command",
+      "next": "inspect phase PR REVIEW_STATUS and CI status",
+      "transitions": [
+        { "trigger": "blocked_or_pending", "target": "phase_blocked" },
+        { "trigger": "ci_skipped_first_time", "target": "ask_ci_skipped" },
+        { "trigger": "passed_auto", "target": "auto_merge_phase", "guard": "--fact auto=true" },
+        { "trigger": "passed_manual", "target": "awaiting_human_merge" }
+      ]
+    },
+    "ask_ci_skipped": {
+      "description": "Ask user whether to continue without phase CI or stop to fix workflow `if:`.",
+      "action": "ask_user",
+      "next": "ask user whether to continue without phase CI for this run or stop to remove the branch `if:` filter",
+      "transitions": [
+        { "trigger": "user_continue_auto", "target": "auto_merge_phase", "guard": "--fact auto=true" },
+        { "trigger": "user_continue_manual", "target": "awaiting_human_merge" },
+        { "trigger": "user_stop", "target": "phase_blocked" }
+      ]
+    },
+    "auto_merge_phase": {
+      "description": "Merge passing phase PR into plan branch and pull before next phase.",
+      "action": "run_command",
+      "next_cmd": "git checkout \"{plan_branch}\" && gh pr merge \"{phase_branch}\" --merge --delete-branch && git pull",
+      "next": "phase PR for `{phase_branch}` is ready and `auto=true` is set: run `{next_cmd}`, then re-check `bs next --workflow exec`",
+      "transitions": [
+        { "trigger": "merged", "target": "check_plan_state" }
+      ]
+    },
+    "finalize_plan": {
+      "description": "Sync base branch, run full gate, mark plan completed/archive, push, open final PR, wait CI.",
+      "action": "run_command",
+      "rules_ref": "rules.md#finalize-plan",
+      "next": "all tasks checked ({checked}/{total}): checkout & pull `{plan_branch}`, merge `origin/{base_or_main}`, run Full gate, mark plan Completed (archive if continuous), commit via `bs commit`, push, open final PR (`<=72` chars), and wait for `bs pr ci`",
+      "transitions": [
+        { "trigger": "final_pr_ready", "target": "final_pr_open" },
+        { "trigger": "final_blocked", "target": "phase_blocked" }
+      ]
+    },
+    "plan_closed": {
+      "description": "Plan is already completed/closed or no active plan exists.",
+      "action": "stop",
+      "terminal": true,
+      "next": "{closed_next}"
+    },
+    "awaiting_human_merge": {
+      "description": "Phase PR passed and awaits human merge before next phase.",
+      "action": "stop",
+      "terminal": true,
+      "next": "phase PR for `{phase_branch}` is ready; report the PR URL and wait for human merge"
+    },
+    "phase_blocked": {
+      "description": "Execution halted due to blocked PR, dirty tree, or user stop.",
+      "action": "stop",
+      "terminal": true,
+      "next": "{blocked_next}"
+    },
+    "final_pr_open": {
+      "description": "Final plan PR opened and CI checked.",
+      "action": "stop",
+      "terminal": true,
+      "next": "report final plan PR URL and CI status"
+    }
+  }
+}

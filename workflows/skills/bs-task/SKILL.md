@@ -9,7 +9,7 @@ Invoking `/bs-task` executes a single task inline via TDD in any tool, either:
 - ad-hoc on the current branch (no plan, clean tree, push, or PR required), or
 - for one plan task (`Task N.M` from `$PLAN_FILE`).
 
-`/bs-loop` and `/bs-exec` do not use this skill: their implementers follow `{{BS_ROLE_IMPLEMENTER}}`, which shares **Implementation** (conventions-writer).
+`/bs-run loop` and `/bs-run exec` do not use this skill: their implementers follow `{{BS_ROLE_IMPLEMENTER}}`, which shares **Implementation** (conventions-writer).
 
 Core conventions live in `{{BS_CONVENTIONS_CORE}}`; writer rules live in `{{BS_CONVENTIONS_WRITER}}`.
 
@@ -25,8 +25,8 @@ Core conventions live in `{{BS_CONVENTIONS_CORE}}`; writer rules live in `{{BS_C
    - Resolve `$TARGET_REPO` and read `AGENTS.md` per **Target** (conventions-core).
    - Stay on the current branch.
    - **Standalone: dirty working trees are allowed.** Before starting:
-     - Record `PRE_DIRTY`: the output of `"{{BS_TREE_STATE}}" dirty` (one repo-root-relative path per line; empty if clean).
-     - `PRE_DIRTY` not empty → also save the baseline of the user's edits: the output of `"{{BS_TREE_STATE}}" baseline -- <PRE_DIRTY paths>`.
+     - Record `PRE_DIRTY`: the output of `"{{BS_CLI}}" tree dirty` (one repo-root-relative path per line; empty if clean).
+     - `PRE_DIRTY` not empty → also save the baseline of the user's edits: the output of `"{{BS_CLI}}" tree baseline -- <PRE_DIRTY paths>`.
    - Avoid editing a `PRE_DIRTY` file. If the task needs to, edit it but do not commit it (**Safe commit** (conventions-writer) step 1).
 2. **Root-Cause Probe (if needed)**:
    - Root cause unclear (typically on standalone bug fixes) → run `/bs-probe` (`{{BS_PROBE_SKILL}}`) inline before editing tracked files.
