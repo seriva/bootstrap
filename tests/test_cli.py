@@ -245,9 +245,16 @@ class SchemaTests(unittest.TestCase):
             with open(custom_path, "w", encoding="utf-8") as f:
                 json.dump(loop_data, f)
 
+            bin_dir = os.path.join(td, "bin")
+            fake_dir = os.path.join(td, "fake-gh")
+            _make_fake_gh(bin_dir, fake_dir)
+            env = os.environ.copy()
+            env["PATH"] = f"{bin_dir}:{env['PATH']}"
+            env["XDG_STATE_HOME"] = os.path.join(td, "xdg-state")
             res = subprocess.run(
                 [BS_BIN, "--json", "next", "--schema", custom_path, "--branch", "feat/custom-hook"],
                 cwd=REPO_DIR,
+                env=env,
                 text=True,
                 capture_output=True,
             )
