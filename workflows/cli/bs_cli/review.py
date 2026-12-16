@@ -25,6 +25,7 @@ Usage: bs review check --pass <N> --base <ref> [--fix-shas <csv|none>] <reply-fi
        bs review record <branch> [--fix-used] [--fix-sha <sha>]... [--pass <label>]... [--defer <item>]... [--keep-gate <item>]...
        bs review set <branch> <GATE> <detail> [<report-file>]
        bs review ci <branch> <passes-run>
+         (after `review set`; a BLOCKED_BY_DEFECTS gate is left as is and CI is not checked)
 On a non-zero exit, the last stderr line is "next: <action>" for the caller."""
 
 _CHECK_NEXT = {

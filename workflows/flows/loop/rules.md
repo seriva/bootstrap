@@ -34,4 +34,4 @@ Judgement and orchestration rules for the `loop` workflow (`workflows/flows/loop
 ## finalize-followups
 
 - Read `{cli} review get "{branch}"`, append DEFERRED items, unpromoted Out of Scope, behavioural Low, and confirmed sightings to plans/follow-ups.md, commit (`docs(<scope>): record review follow-ups`), and push if changed.
-- Write PR report (with `<details>` probes) to a temp file and run `{cli} review set` (or `gh pr comment` first when PR_UPDATE_MODE=comment_then_set), then run `{cli} review ci "{branch}" "<passes>"`.
+- Write PR report (with `<details>` probes) to a temp file and run `{cli} review set` (or `gh pr comment` first when PR_UPDATE_MODE=comment_then_set). Only when REVIEW_STATUS=PASSED, then run `{cli} review ci "{branch}" "<passes>"`; on BLOCKED_BY_DEFECTS, never run it: leave the PR in Draft and alert the user.

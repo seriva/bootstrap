@@ -43,6 +43,7 @@ Usage: bs review state <branch>
        bs review record <branch> [--fix-used] [--fix-sha <sha>]... [--pass <label>]... [--defer <item>]... [--keep-gate <item>]...
        bs review set <branch> <GATE> <detail> [<report-file>]
        bs review ci <branch> <passes-run>
+         (after `review set`; a BLOCKED_BY_DEFECTS gate is left as is and CI is not checked)
 Exit: 0 ok, 2 usage, 3 gh failed, 4 malformed PR body (missing placeholder/Gate line or corrupted state block).
 On a non-zero exit, the last stderr line is "next: <action>" for the caller."""
 
@@ -406,11 +407,28 @@ def record_state(branch: str, opts: list[str], cwd: str | None = None) -> dict[s
 
 
 def review_ci(top: str, branch: str, passes: str) -> tuple[str, str, str]:
-    """Wait for CI, rewrite Gate line, mark PR ready on PASSED. Returns (status, ci, next_action)."""
-    current = read_state(branch, cwd=top)
-    if current == "none":
+    """Wait for CI, rewrite Gate line, mark PR ready on PASSED. Returns (status, ci, next_action).
+
+    CI only decides between PASSED and BLOCKED_BY_CI once the review itself passed: a
+    BLOCKED_BY_DEFECTS gate is left as is, and a body still holding the placeholder is refused.
+    """
+    info = inspect_pr(branch, cwd=top)
+    if not info["exists"]:
         raise BsError(3, f"bs review ci: no PR for {branch}", _REVIEW_NEXT[3])
-    base = current.split(" ", 1)[1]
+    base = info["base"]
+    if info["has_placeholder"] or not info["gate"]:
+        raise BsError(
+            2,
+            f"bs review ci: PR for {branch} has no review Gate line yet; run `bs review set` first",
+            _REVIEW_NEXT[2],
+        )
+    if info["gate"] == "BLOCKED_BY_DEFECTS":
+        return (
+            "BLOCKED_BY_DEFECTS",
+            "not-run",
+            "leave the PR in Draft (the review is blocked, so CI was not checked), alert the user "
+            "(BLOCKED_BY_DEFECTS), and return the PR URL with REVIEW_STATUS=BLOCKED_BY_DEFECTS",
+        )
 
     try:
         result = wait_pr_ci(top, branch)

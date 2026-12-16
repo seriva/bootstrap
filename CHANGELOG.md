@@ -26,7 +26,7 @@ Versioning: continuous (rolling `[Unreleased]`, calendar sections `[YYYY-MM]` wh
 
 ### Fixed
 - **Worktree compatibility**: Workflows now work reliably from git worktrees (such as T3 Code threads) without diffing stale local base branches, breaking on branches checked out elsewhere, or failing to isolate throwaway probes.
-- **PR CI & merge reliability**: All-skipped CI checks and merge conflicts are reported accurately instead of passing or appearing unconfigured, and `/bs-run exec` merges base-branch updates before opening the final PR so parallel plans stay mergeable.
+- **PR CI & merge reliability**: All-skipped CI checks and merge conflicts are reported accurately instead of passing or appearing unconfigured, and a green CI run no longer marks a PR ready or flips its gate to passed while the review is still blocked by defects. `/bs-run exec` merges base-branch updates before opening the final PR so parallel plans stay mergeable.
 - **Safer sync & installer cleanup**: `./sync.sh` reports and leaves untouched any neighboring repository that does not use bootstrap-managed rules, and `./install.sh` removes skills and helpers that are no longer shipped.
 - **Review accuracy & regression protection**: Reviews now verify rewritten tests preserve their invariants, catch partial fixes and fix regressions, avoid blaming moved untouched code for old bugs, and scope extra user-granted fix reviews strictly to the new fix.
 - **Docker container stability**: Claude Code settings now survive rebuilds, unknown `ENABLED_WORKERS` entries fail the build instead of being silently ignored, and T3 Code logs stay capped while running.
