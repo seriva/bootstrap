@@ -27,7 +27,7 @@ Judgement and orchestration rules for the `loop` workflow (`workflows/flows/loop
 - Always run `{cli} review check --pass 1 --base "origin/{base}" <reply.md>` (even on LGTM).
 - Targeted: $TASK, Done when:, or Test: targets that bug or feature (an incomplete sibling), so it is never auto-recorded as (pre-existing).
 - Same-root check (Pass 1): inspect SUSPECT_OWNED, behavioural Low, skipped sightings, and diff additions to plans/follow-ups.md; promote a candidate to Medium if its repro runs through a High/Medium finding's mechanism or Owned code (even on BASE or plan-prescribed). Never demote a finding yourself.
-- Not a defect: an item whose repro is input the language, spec, or reference tool itself rejects (e.g. a program the reference compiler refuses) is not a defect, so it is never deferred or ledgered; note it in the PR report only.
+- An item that is **Not a defect** (conventions-core) is never deferred or ledgered; note it in the PR report only.
 - Auto-record (pre-existing) (even on SUMMARY=clean; never ask): mark non-Targeted Pre-existing findings (pre-existing), name each in chat, and persist via `{cli} review record "{branch}" --pass "Pass 1" --defer "<item>"`.
 - User decisions (ask once in one message, even with auto-merge enabled; only other way a finding leaves the Fix Turn; persist --defer / --keep-gate): Plan design -> fix now or record; Gate change -> fix code & revert gate change or keep it; Plan impact (phases: unpromoted Out of Scope, behavioural Low, or sighting breaking a later phase / forcing a dropped Deviations test) -> fix now as Medium or record.
 - Re-run `next` with `--fact triage_status=<clean|docs-only|needs-fix>` (docs-only only when every remaining High/Medium is a People docs edit with a suggested rewrite).

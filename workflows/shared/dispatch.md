@@ -3,9 +3,7 @@
 Orchestrator rules for T3 Code worker dispatch and post-worker verification (`/bs-run`, `/bs-review`). Core conventions: `{{BS_CONVENTIONS_CORE}}`; writer rules: `{{BS_CONVENTIONS_WRITER}}`.
 
 ## Dispatch
-Orchestrated workflows (`/bs-run`, `/bs-review` with `delegate_task`) run every worker role in a **T3 Code child thread (`delegate_task`)** — never native harness subagents.
-- **"Spawn worker `<Role>`"** means a fresh T3 Code child thread (zero chat history) routed per **Providers, Models & Routing** below.
-- **Who orchestrates**: the invoking thread orchestrates every role and waits for completion; workers never spawn workers.
+Orchestrated workflows (`/bs-run`, `/bs-review` with `delegate_task`) run every worker role in a fresh **T3 Code child thread (`delegate_task`)** with no chat history, never a native harness subagent. The invoking thread orchestrates every role and waits for each.
 - **Prompts**: generate with `"{{BS_CLI}}" prompt ...` (`NEXT_CMD`); `--extra-file` may pass risks to probe and review questions, never conclusions, suspected verdicts, or implementation summaries.
 
 ### Providers, Models & Routing
@@ -43,9 +41,8 @@ Providers: `claude`, `agy`, `codex`, `pi`, or `host` (= `HOST_PROVIDER`).
 4. **Check reviews**:
    - Check the tree: HEAD must still be `$WORKING_BRANCH`, `git status --porcelain` clean, and `.probes/` absent (`[ ! -e .probes ]`; standalone `/bs-review` uses `tree hash` instead).
    - Verify the expected reply sections are present (`review check` checks this too).
-5. **Comparing revisions**: never check out another revision into the working tree; use `"{{BS_CLI}}" worktree add`.
-6. **On a mismatch or a red gate**: Implementation → stop and report; Review → re-dispatch once, then `PENDING_REVIEW`.
-7. **Interrupted worker**: a delegated writer stopped before its final reply leaving uncommitted changes:
+5. **On a mismatch or a red gate**: Implementation → stop and report; Review → re-dispatch once, then `PENDING_REVIEW`.
+6. **Interrupted worker**: a delegated writer stopped before its final reply leaving uncommitted changes:
    - Never edit, stage, stash, discard, or commit its uncommitted work yourself.
    - Record `git log --oneline "origin/$BASE_BRANCH"..HEAD` and `git status --porcelain`, report the state (and child thread) to the user, and stop.
-8. **Implementer stopped for a user decision** (e.g. a plan's "stop and report" condition): ask the user, even with `--auto`. To apply their answer: edit on `$WORKING_BRANCH`, **Safe commit** (conventions-writer) it, run the **Full gate** yourself, and mark gated (`verify mark-gated`) before pushing to the Draft PR.
+7. **Implementer stopped for a user decision** (e.g. a plan's "stop and report" condition): ask the user, even with `--auto`. To apply their answer: edit on `$WORKING_BRANCH`, **Safe commit** (conventions-writer) it, run the **Full gate** yourself, and mark gated (`verify mark-gated`) before pushing to the Draft PR.

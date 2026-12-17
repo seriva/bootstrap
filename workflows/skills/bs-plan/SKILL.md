@@ -11,35 +11,31 @@ Invoking `/bs-plan` authorizes inspecting code, running non-destructive probes a
 ## Must not break
 1. **Probe before claiming.** Every gap, baseline, and code claim in a plan is backed by a recorded probe or a read of the code.
 2. **Name the root, fix it once.** Every gap names its root cause, its sibling paths are probed, and one shared fix covers them.
-3. **Never review your own plan.** `review` mode only runs on a plan not drafted or revised in this session.
-4. **The user decides follow-ups.** Never schedule, defer, or drop a follow-up entry without their answer.
+3. **Never review your own plan.** `review` mode only runs on a plan not drafted or revised in this session; otherwise tell the user to run it in a fresh session or another model/tool.
+4. **The user decides follow-ups.** Never schedule, defer, or drop a follow-up entry without their answer (**Blockers** (AGENTS.md)).
 
 ## Operational Workflow
 
 ### Step 1: Target Discovery & Context
 1. Resolve `$TARGET_REPO` and read `AGENTS.md` per **Target** (conventions-core).
-2. Read `$TARGET_REPO/plans/roadmap.md` (target milestone) and `plans/template.md` (required section structure and order).
+2. Read `$TARGET_REPO/plans/roadmap.md` (target milestone) and `plans/template.md`: its sections, order, and bracketed guidance are the plan's format rules.
 
 ### Step 2: Empirical Audit & Probing (NO ASSUMPTIONS)
 1. **Codebase Inspection**: locate the exact files, modules, types, and test runners.
 2. **Empirical Probes (`/bs-probe`)**:
    - Prove every claimed gap or bottleneck: run non-destructive probes per `/bs-probe` (`{{BS_PROBE_SKILL}}`) and **Probes** (conventions-core), or inspect compiler/runtime outputs.
-   - Record each probe's command and observed result in `Verified Gaps & Baseline Audit` (`Area | Finding | Evidence & Probe Reference`), so the evidence survives cleanup.
+   - Record each probe's command and observed result in `Verified Gaps & Baseline Audit`, so the evidence survives cleanup.
 3. **Root Causes & Sibling Paths**:
    - Name the root cause of every gap by reading the code that produces it, not by restating the repro.
    - For each root, list every other path through the same mechanism (callers, input forms, contexts, targets, data kinds) and probe each one per `/bs-probe`. Failing paths become gaps; passing ones are controls.
-   - Group the `Verified Gaps` rows by root.
    - Several paths make the same decision separately → the plan fixes that decision once in a shared mechanism instead of patching each path, so siblings are fixed by construction rather than found in review.
 
 ### Step 3: Scope Boundaries & Done Contract
-1. **Scope Boundary Matrix**: fill the table from `plans/template.md`.
-   - Single-runtime projects: drop the two `*(optional)*` target/runtime rows.
-   - `In scope` rows name root causes (mechanisms), not individual repros, so a sibling found later is in scope by rule.
-   - Every `Excluded` row states its architectural reason.
-2. **"Done Means" Checklist**: 3–5 falsifiable exit criteria (zero regressions, benchmark thresholds, conformance tests), each naming the test file, fixture, or command that proves it.
+1. **Scope Boundary Matrix** per the template. `In scope` rows name mechanisms so a sibling found later is in scope by rule.
+2. **"Done means"**: 3–5 falsifiable exit criteria, each naming the test file, fixture, or command that proves it.
 
 ### Step 4: Draft the Design Plan
-1. **Location**, following the `plans/template.md` sections and order:
+1. **Location**:
    - Versioned: `$TARGET_REPO/plans/vX.Y.Z/<plan-slug>-plan.md`.
    - Continuous: `$TARGET_REPO/plans/<plan-slug>-plan.md`.
 2. **Implementation Tasks (The Phase Contract)**:
@@ -49,35 +45,23 @@ Invoking `/bs-plan` authorizes inspecting code, running non-destructive probes a
      - Never create catch-all phases that bundle unrelated modules just to pad the task count.
      - Never bundle subsystems into one mega-phase.
    - **Ordering**: put prerequisite target/backend work before or inside the phase that tests it, so later phases do not rewrite earlier phases' test assertions.
-   - **Numbering**: phases added later (`follow-ups` mode) append with the next integer; never renumber existing phases.
    - **Size**:
      - 2–4 tasks per phase (hard max 5).
      - ~150–400 net **production** LOC per phase (excluding tests, fixtures, and docs), across 2–5 files.
-     - No single task over ~150 production LOC (split helpers and data structures from wiring).
-     - Why: mid-tier implementers and AI review stay focused.
-   - **Task contract**: every `- [ ] Task N.M` specifies:
-     - `Files:` (1–3 source files);
-     - `Test:` (test file + the failing test written first);
-     - `Done when:` (a falsifiable condition).
-   - **Commits**:
-     - Each task = 1 atomic commit that passes the commit hook on its own. A breaking change ships in the same task as its migrations.
-     - Each phase = 1 PR merged with a merge commit.
-   - **Audience**: the plan is for agents (dense, symbol-heavy text and IDs are fine). Exception: the **Release note:** header line, which `/bs-run loop` turns into the `CHANGELOG.md` entry; write it for someone upgrading, per `AGENTS.md` **Changelog**.
+     - No single task over ~150 production LOC (split helpers and data structures from wiring), so implementers and review stay focused.
+   - **Tasks**: each has the template's `Files:` / `Test:` / `Done when:` and is 1 atomic commit that passes the commit hook on its own; a breaking change ships in the same task as its migrations.
    - **No gate-only work**: no phases or tasks that only run tests or lint, or only write the changelog (`/bs-run loop` does those).
-   - **Docs**: put user-facing docs updates in the last phase that changes behavior.
 
 ### Step 5: Link Roadmap & Summary
 1. Link the new plan in `$TARGET_REPO/plans/roadmap.md`: under `## [vX.Y.Z]` (versioned) or `## Upcoming` (continuous).
-2. Present a concise summary: plan link, probe findings, scope boundaries, next steps.
-   - Remind the user to optionally run `/bs-plan review` in a fresh session.
-   - Then to commit the plan and `plans/roadmap.md` (`docs(<plan-slug>): add design plan`) before `/bs-run exec` (which requires a clean tree).
+2. Present a concise summary: plan link, probe findings, scope boundaries.
+3. **Hand-off**: suggest `/bs-plan review` in a fresh session, then committing the changed plan files (here `docs(<plan-slug>): add design plan`, with `plans/roadmap.md`) before `/bs-run exec`, which needs a clean tree.
 
 ---
 
 ## Review Mode (`/bs-plan review [<plan-path>]`)
 
-Audits and tightens an existing plan against `$TARGET_REPO`.
-- **NO SELF-REVIEW:** never review a plan drafted or revised in the current session. Tell the user to run `/bs-plan review` in a fresh session or a second model/tool.
+Audits and tightens an existing plan against `$TARGET_REPO` (Must-not-break rule 3).
 
 1. **Target & Plan**:
    - Run Step 1.
@@ -101,14 +85,13 @@ Audits and tightens an existing plan against `$TARGET_REPO`.
 3. **Revise & Summarize**:
    - Scope or design trade-off → ask the user per **Blockers** (AGENTS.md).
    - Otherwise fix verified issues in `$PLAN_FILE` in place.
-   - Report findings, probes run, and edits made (or `PLAN_LGTM`), and remind the user to commit before `/bs-run exec`.
+   - Report findings, probes run, and edits made (or `PLAN_LGTM`), then the Step 5 **Hand-off** (commit only).
 
 ---
 
 ## Follow-up Mode (`/bs-plan follow-ups [<plan-path>]`)
 
-Run by the user to turn open entries in `plans/follow-ups.md` (**Follow-ups** (conventions-core)) into planned work.
-- **The user decides** what gets scheduled. Never schedule, defer, or drop an entry without their answer (**Blockers** (AGENTS.md)).
+Run by the user to turn open entries in `plans/follow-ups.md` (**Follow-ups** (conventions-core)) into planned work (Must-not-break rule 4).
 - **Which entries**:
   - With `<plan-path>` (must not be `closed` per `plan state`): entries whose provenance names its `<plan-slug>`, plus open entries its Scope Rule covers.
   - Without: every open entry.
@@ -131,7 +114,7 @@ Run by the user to turn open entries in `plans/follow-ups.md` (**Follow-ups** (c
    - Targets on different plan branches are scheduled and committed one branch at a time.
    - In each target plan:
      - Add `### Review follow-ups (YYYY-MM-DD)` to Verified Gaps, grouped by root (`Area | Finding | Evidence & probe`: repro, observed vs expected, originating PR, siblings and passing controls).
-     - Append one phase per cluster after the last existing phase (split by Step 4.2 sizing; never merge unrelated roots). Each phase fixes the shared mechanism, with each repro and sibling as a `Test:` assertion.
+     - Append one phase per cluster with the next phase number (split by Step 4.2 sizing; never merge unrelated roots). Each phase fixes the shared mechanism, with each repro and sibling as a `Test:` assertion.
      - Note under the first new phase that it was scheduled from review follow-ups.
    - A new plan is drafted with Steps 1–5.
 6. **Update the ledger**:
@@ -139,5 +122,4 @@ Run by the user to turn open entries in `plans/follow-ups.md` (**Follow-ups** (c
    - Append ` — deferred (<plan-slug or user>): <reason>` to deferred ones.
 7. **Summary**:
    - Report the re-probes, each cluster's decision, new phases or plans, and deferrals.
-   - Remind the user to optionally run `/bs-plan review` in a fresh session.
-   - Then to commit the updated files (`docs(<plan-slug>): schedule review follow-ups`, with `plans/roadmap.md` if a plan was created) before `/bs-run exec` (on `feat/<plan-slug>` when extending a plan).
+   - Step 5 **Hand-off**, with `docs(<plan-slug>): schedule review follow-ups` (on `feat/<plan-slug>` when extending a plan).

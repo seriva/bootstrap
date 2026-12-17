@@ -15,7 +15,7 @@ from bs_cli import state_cache
 from bs_cli.util import BsError, has_ref, print_json, repo_root, run_gh, run_git
 
 # ---------------------------------------------------------------------------
-# tree: hash | dirty | baseline
+# tree: hash | dirty | baseline | probes
 # ---------------------------------------------------------------------------
 
 _TREE_USAGE = """\
@@ -25,6 +25,8 @@ Usage: bs tree <command>
   dirty                   Paths already dirty (modified, staged, or untracked), sorted
   baseline -- <path>...   "<blob-sha|missing|non-file> <path>" per path, in order,
                           then "staged <sha>" for the staged diff of those paths
+  probes                  Create .probes/ in the repo root, hide it via git info/exclude,
+                          and print its path (delete it before gating, committing, returning)
 On a non-zero exit, the last stderr line is "next: <action>" for the caller."""
 
 _TREE_NEXT = "fix the call as the usage or error above says (run it inside the target repo), then retry"
@@ -165,6 +167,27 @@ def cmd_tree(args: list[str], json_mode: bool = False) -> int:
             print_json({"baseline": entries[:-1], "staged": staged_sha})
         else:
             print("\n".join(entries))
+        return 0
+
+    if sub == "probes":
+        if rest:
+            raise BsError(2, _TREE_USAGE, _TREE_NEXT)
+        exclude = run_git(["rev-parse", "--git-path", "info/exclude"], cwd=top).stdout.strip()
+        exclude = exclude if os.path.isabs(exclude) else os.path.join(top, exclude)
+        text = ""
+        if os.path.isfile(exclude):
+            with open(exclude, encoding="utf-8", errors="surrogateescape") as f:
+                text = f.read()
+        if ".probes/" not in text.splitlines():
+            os.makedirs(os.path.dirname(exclude), exist_ok=True)
+            with open(exclude, "a", encoding="utf-8", errors="surrogateescape") as f:
+                f.write(("\n" if text and not text.endswith("\n") else "") + ".probes/\n")
+        probes = os.path.join(top, ".probes")
+        os.makedirs(probes, exist_ok=True)
+        if json_mode:
+            print_json({"probes": probes})
+        else:
+            print(probes)
         return 0
 
     raise BsError(2, _TREE_USAGE, _TREE_NEXT)

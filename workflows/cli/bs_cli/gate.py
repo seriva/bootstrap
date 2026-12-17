@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 
-from bs_cli.util import BsError, print_json
+from bs_cli.util import BsError, print_json, run_git
 
 _GATE_USAGE = """\
 Usage: bs gate run [--] <command> [args...]
@@ -16,8 +16,9 @@ Usage: bs gate run [--] <command> [args...]
 Runs one gate command, writing all output to a unique temp log file.
 Prints "exit=<rc> secs=<S> log=<path>" on stdout. On failure, prints the last 80 lines of the
 log to stderr and exits with the command's exit code.
-Exit: <command exit code> (0 green), or 2 on usage error.
-On usage error, the last stderr line is "next: <action>" for the caller."""
+Refuses to run while .probes/ exists in the repo root (linters would walk it).
+Exit: <command exit code> (0 green), or 2 on usage error or leftover .probes/.
+On a refusal, the last stderr line is "next: <action>" for the caller."""
 
 _GATE_NEXT = "fix the call (bs gate run -- <cmd...> or bs gate run -c '<cmd>'), then retry"
 
@@ -48,6 +49,13 @@ def cmd_gate(args: list[str], json_mode: bool = False) -> int:
         raise BsError(2, _GATE_USAGE, _GATE_NEXT)
     else:
         cmd_args = rest
+
+    try:
+        top = run_git(["rev-parse", "--show-toplevel"]).stdout.strip()
+    except BsError:
+        top = ""  # no git: nothing to check
+    if top and os.path.lexists(os.path.join(top, ".probes")):
+        raise BsError(2, "bs gate run: leftover .probes/ in repo root (nothing run)", "remove .probes/ (rm -rf .probes), then retry")
 
     fd, log_path = tempfile.mkstemp(prefix="bs-gate.")
     start = int(time.time())

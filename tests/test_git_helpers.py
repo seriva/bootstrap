@@ -23,6 +23,19 @@ class TreeTests(BsTestCase):
         self.assertCode(res, 0)
         return res.out
 
+    def test_probes(self) -> None:
+        r = self.new_repo()
+        exclude = os.path.join(r, ".git", "info", "exclude")
+        self.write(exclude, "*.log")  # no trailing newline
+        res = self.run_bs(r, "tree", "probes", check_tree=False)
+        self.assertCode(res, 0)
+        self.assertEqual(os.path.realpath(res.out), os.path.realpath(os.path.join(r, ".probes")))
+        self.assertTrue(os.path.isdir(res.out))
+        self.assertCode(self.run_bs(r, "tree", "probes", check_tree=False), 0)
+        self.assertEqual(self.read(exclude), "*.log\n.probes/\n", "appended once, on its own line")
+        self.write(os.path.join(r, ".probes", "p.py"), "")
+        self.assertEqual(self.dirty(r), "", "hidden from git")
+
     def test_hash_and_dirty(self) -> None:
         r = self.new_repo()
         h1 = self.hash(r)
@@ -374,6 +387,13 @@ class GateRunTests(BsTestCase):
         self.assertCode(res, 2)
         self.assertNext(res, "fix the call")
         self.assertCode(self.run_bs(r, "gate", "run", "-c", "", env=env), 2)
+
+        os.mkdir(os.path.join(r, ".probes"))
+        marker = os.path.join(r, "ran")
+        res = self.run_bs(r, "gate", "run", "--", "touch", marker, env=env, check_tree=False)
+        self.assertCode(res, 2)
+        self.assertNext(res, "remove .probes/")
+        self.assertFalse(os.path.exists(marker), "nothing run while .probes/ exists")
 
 
 class VerifyCommitsTests(BsTestCase):

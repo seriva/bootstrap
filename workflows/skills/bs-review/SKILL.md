@@ -6,15 +6,9 @@ description: "Fresh-context, probe-verified AI code review for local diffs, bran
 # Fresh-Context AI Code Review (bs-review)
 
 Invoking `/bs-review` audits a diff using `/bs-probe` (`{{BS_PROBE_SKILL}}`) and `{{BS_ROLE_REVIEWER}}` (**Review Rubric** (role-reviewer)).
-- In **T3 Code (`delegate_task`)** (standalone or Pass 1 of `/bs-run loop`): dispatches a fresh-context reviewer. Standalone without `delegate_task`: runs `{{BS_ROLE_REVIEWER}}` inline in this fresh session.
 - Core conventions: `{{BS_CONVENTIONS_CORE}}`; orchestrator **Dispatch**: `{{BS_DISPATCH}}`.
-
-> [!IMPORTANT]
-> **Role Distinction:**
-> - **Top-level caller**:
->   - **With `delegate_task` (or called by `/bs-run loop`)**: **NO SELF-REVIEW** (never review inline; dispatch `Code Reviewer` via `delegate_task` per **Dispatch** (dispatch); stay on `HOST_PROVIDER` unless user passed `--reviewer`/`--pairing`/`--reviewer-model`; unreachable → `PENDING_REVIEW`).
->   - **Standalone without `delegate_task`**: run Step 1, follow `{{BS_ROLE_REVIEWER}}` inline, then run Step 3 cleanup and tree-state check.
-> - **Inside dispatched `Code Reviewer` thread**: do NOT dispatch; follow `{{BS_ROLE_REVIEWER}}` on `<DIFF_TARGET>` and `<BASE>` in `<REVIEW_WORKDIR>`.
+- **Inside a dispatched `Code Reviewer` thread**: never dispatch; follow `{{BS_ROLE_REVIEWER}}` on `<DIFF_TARGET>` and `<BASE>` in `<REVIEW_WORKDIR>`.
+- **Otherwise** run the workflow below. Its `RULE` lines decide inline vs dispatch: **NO SELF-REVIEW** whenever `delegate_task` is available or `/bs-run` called you.
 
 ## Workflow
 

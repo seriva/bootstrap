@@ -16,8 +16,7 @@ Core conventions live in `{{BS_CONVENTIONS_CORE}}`; writer rules live in `{{BS_C
 ## Must not break
 1. **Same root, same fix, now.** A defect through a mechanism your diff touches is part of this task: fix that mechanism once.
 2. **Keep test invariants.** Never weaken a test to go green; say which tests you rewrote and why.
-3. **Never stage, revert, or commit the user's edits** (`PRE_DIRTY` paths).
-4. **Commit only when the user asked.**
+3. **Never stage, revert, or commit the user's edits** (`PRE_DIRTY` paths), and commit only when the user asked.
 
 ## Workflow
 
@@ -32,9 +31,7 @@ Core conventions live in `{{BS_CONVENTIONS_CORE}}`; writer rules live in `{{BS_C
    - Root cause unclear (typically on standalone bug fixes) → run `/bs-probe` (`{{BS_PROBE_SKILL}}`) inline before editing tracked files.
 3. **TDD & Implementation**: follow **Implementation** (conventions-writer).
 4. **Safe Commit (Only When Permitted)**:
-   - **Standalone default**: respect **No Auto-Commit** (AGENTS.md).
-     - Do not commit unless the user asked you to.
-     - Report the changed files, the verification results, and a suggested commit message.
+   - **Standalone default** (**No Auto-Commit** (AGENTS.md)): report the changed files, the verification results, and a suggested commit message.
    - **User's edits report** (`PRE_DIRTY` not empty, with or without a commit):
      - Rerun the Step 1 `baseline` command with the same paths and compare it line by line with the saved output.
      - Say that tests, lint, and format ran with the user's uncommitted edits present.
@@ -42,6 +39,4 @@ Core conventions live in `{{BS_CONVENTIONS_CORE}}`; writer rules live in `{{BS_C
      - Say whether the user's staged changes changed (the final `staged` line).
      - Never revert them.
    - **When committing** (the user asked you to):
-     - Run **Safe commit** (conventions-writer). With `PRE_DIRTY` not empty, it commits only the task's files, refuses to commit mixed files, and undoes the commit if anything else got in.
-     - Subject: `"feat(<plan-slug>): <summary> (Task N.M)"` for plan tasks, `"<type>[(<scope>)]: <summary>"` for standalone tasks.
-     - Never run `git push` or open a PR.
+     - Run **Safe commit** (conventions-writer). Never run `git push` or open a PR.

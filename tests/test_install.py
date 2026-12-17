@@ -23,7 +23,7 @@ from bs_cli.main import _DISPATCH  # noqa: E402
 WORKFLOWS = os.path.join(REPO_DIR, "workflows")
 SKILLS = sorted(os.listdir(os.path.join(WORKFLOWS, "skills")))
 # Raise only on purpose; prefer moving a mechanical rule into a bs helper and its tests.
-DOC_WORD_BUDGET = 13200
+DOC_WORD_BUDGET = 11000  # everything agents read; lower it as docs shrink, never raise it to fit
 
 
 def md_names(directory: str) -> set[str]:
@@ -243,9 +243,8 @@ class InstallTests(BsTestCase):
             found |= {m.strip().rstrip(":") for m in re.findall(r"^\|\s*\*\*([^*\n]+?)\*\*", text, re.M)}
             anchors[name] = found
         errors, count = [], 0
-        for name, path in docs.items():
-            if name == "AGENTS.md":
-                continue
+        sources = [p for n, p in docs.items() if n != "AGENTS.md"] + glob.glob(os.path.join(WORKFLOWS, "flows", "*", "rules.md"))
+        for path in sources:
             for lineno, line in enumerate(self.read(path).splitlines(), 1):
                 for label, tag in re.findall(r"\*\*([^*\n]+?)\*\*\s+\(([A-Za-z0-9._-]+)\)", line):
                     if tag == "terminal":
@@ -259,8 +258,10 @@ class InstallTests(BsTestCase):
     def test_word_budget(self) -> None:
         paths = [os.path.join(WORKFLOWS, "skills", s, "SKILL.md") for s in SKILLS]
         paths += glob.glob(os.path.join(WORKFLOWS, "shared", "*.md")) + glob.glob(os.path.join(WORKFLOWS, "roles", "*.md"))
+        paths += glob.glob(os.path.join(WORKFLOWS, "flows", "*", "rules.md"))
         words = sum(len(self.read(p).split()) for p in paths)
-        self.assertLessEqual(words, DOC_WORD_BUDGET, f"skills and shared docs: {words}/{DOC_WORD_BUDGET} words")
+        words += len(self.read(os.path.join(REPO_DIR, "scaffold", "AGENTS.md")).split("\n# Part 2")[0].split())
+        self.assertLessEqual(words, DOC_WORD_BUDGET, f"skills, shared docs, roles, flow rules, AGENTS.md Part 1: {words}/{DOC_WORD_BUDGET} words")
 
 
 if __name__ == "__main__":

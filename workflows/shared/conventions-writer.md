@@ -6,9 +6,8 @@ Writer-only rules for `Implementer`, `Defect Fixer`, `/bs-task`, and orchestrato
 How a task is implemented (`/bs-task`, `Implementer`, `Defect Fixer`):
 1. **Plan task already done?** Before writing tests for `Task N.M`, check whether its `Done when:` already holds (an earlier or prerequisite plan may have landed it). If it does:
    1. Add only the tests it still lacks.
-   2. Run them on `origin/$BASE_BRANCH`: copy them into a `"{{BS_CLI}}" worktree add "origin/$BASE_BRANCH" base` checkout (deps per **Dependencies** (conventions-core)), then remove it.
-   3. Expected result: they fail there when an earlier task in this phase did the work. When a prerequisite plan did it, base passes them too, which is expected.
-   4. Say which case it was in your report, and tick the task. Do not re-implement it.
+   2. Run them in a **Base checkout** (conventions-core) of `origin/$BASE_BRANCH`: they fail there when an earlier task in this phase did the work, and pass when a prerequisite plan did.
+   3. Say which case it was in your report, and tick the task. Do not re-implement it.
 2. **Tests first**: write failing tests first (TDD) when applicable. For a plan task `Task N.M`, write them in its `Test:` file(s), targeting only its `Files:` and `Done when:`.
    - Write the planned cases as given.
    - A planned case fails for a reason the task did not name → never swap it for one that passes. Find the mechanism (**Side sightings** (conventions-core)) and list the case under `### Deviations`.
@@ -16,14 +15,10 @@ How a task is implemented (`/bs-task`, `Implementer`, `Defect Fixer`):
 4. **Existing tests**: when you rewrite or delete one:
    - Keep a test for the invariant it protected. Never weaken it just to go green.
    - List it under `### Tests Changed` in your reply: the test, its invariant, and what covers it now (or why the invariant is gone).
-5. **Verification & People docs**:
-   - **Intermediate plan task (`Task N.1 .. N.(M-1)`)**:
-     - Run the task's `Test:` file(s) and the `AGENTS.md` lint command until green.
-     - Check off `- [x] Task N.M` in `$PLAN_FILE`.
-   - **Final plan task in the phase (`Task N.M`), a standalone task, or a fix**:
-     - User-facing behaviour changed (or this is the plan's final phase) → update `CHANGELOG.md` (`## [Unreleased]`) and `README.md`/`docs/` (when scheduled) per **People docs** (conventions-core).
-     - Plan task → check off `- [x] Task N.M` in `$PLAN_FILE`.
-     - Run the **Full gate** per **Gate runs** until green. Once committed, report its `Full gate:` line.
+5. **Finish**:
+   - Plan task → check off `- [x] Task N.M` in `$PLAN_FILE`.
+   - Intermediate plan task (`Task N.1 .. N.(M-1)`) → run its `Test:` file(s) and the **Lint** command until green.
+   - Final task of a phase, a standalone task, or a fix → apply **People docs** (conventions-core), then run the **Full gate** per **Gate runs** until green.
 
 ## Gate runs
 **Full gate**: the `AGENTS.md` **Format**, **Lint**, and **Test** commands as written (none listed: **Pre-commit gate**).
@@ -34,9 +29,7 @@ How a task is implemented (`/bs-task`, `Implementer`, `Defect Fixer`):
      - Simple command: `"{{BS_CLI}}" gate run -- <cmd> [args...]`
      - Compound command from `AGENTS.md` (e.g. `npm test && npm run test:e2e`): `"{{BS_CLI}}" gate run -c "<command>"`
    - It logs the full output and prints `exit=<rc> secs=<S> log=<path>`.
-   - **T3 Code / turn discipline** (**Worker rules** (conventions-core)):
-     - Run in the foreground with your tool's longest timeout (e.g. Claude Code Bash `timeout: 600000`).
-     - Only if a single command can outlast your tool's max timeout, background `"{{BS_CLI}}" gate run` and block in-turn until `^exit=` appears in its log (e.g. Claude Code `Monitor`).
+   - Run in the foreground with your tool's longest timeout (e.g. Claude Code Bash `timeout: 600000`). Only a command that can outlast it goes to the background, and then you block in-turn until `^exit=` appears in its log (**Worker rules** (conventions-core)).
 2. **Result**:
    - `exit=0` is green. Anything else is red, timeouts and "host load" included.
    - Warnings your diff causes are yours to fix, also off its lines (e.g. an import it left unused).
@@ -66,11 +59,11 @@ How a task is implemented (`/bs-task`, `Implementer`, `Defect Fixer`):
    - Intermediate tasks (`Task N.1 .. N.(M-1)`): the task's `Test:` files. The commit hook lints; without `lefthook.yml`, also run format and lint.
    - `Task N.M`, a standalone task, or `Defect Fixer`: the **Full gate** (a docs-only review fix: the **Docs gate**).
    - Docs-only commits (follow-ups, release notes): the commit hook alone (without `lefthook.yml`: format and lint).
-3. **Commit**: `"{{BS_CLI}}" commit [--only] --exclude-hook <suite> -m "<subject>" [-m "<body>"] -- <allowed>...`, paths repo-root-relative. Wait in-turn until it prints the short SHA (**Worker rules** (conventions-core)); a non-zero exit → do its `next:` line. `<allowed>` is:
+3. **Commit**: `"{{BS_CLI}}" commit [--only] --exclude-hook <suite> -m "<subject>" [-m "<body>"] -- <allowed>...`, paths repo-root-relative. `<allowed>` is:
    - `PRE_DIRTY` not empty: pass `--only`, and only the task's files.
    - Plan task: its `Files:` and tests, `$PLAN_FILE`, `CHANGELOG.md`, `README.md`, `docs/`.
    - Standalone: only the files the task needed (`plans/follow-ups.md` for its **Side sightings** (conventions-core)).
    - `Defect Fixer`: the files the findings or their shared mechanism need, plus tests and the **People docs** (conventions-core) files its change needs.
-4. **Subject**:
-   - At most 72 chars, including `<type>[(<scope>)]:` and any `(Task N.M)`; truncate only the `<summary>`.
-   - Plan work uses `(<plan-slug>)` as its scope.
+4. **Subject** (`bs commit` rejects one over 72 chars; shorten only the `<summary>`):
+   - Plan task: `feat(<plan-slug>): <summary> (Task N.M)`.
+   - Standalone task: `<type>[(<scope>)]: <summary>`, scope per **Commits & PR Titles** (AGENTS.md).

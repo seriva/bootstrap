@@ -10,9 +10,8 @@ Invoking `/bs-run <workflow> [options]` drives any named workflow in `workflows/
 
 ## Must not break
 1. **Follow `bs next` and its `RULE` lines strictly.** Never skip or mask quality gates, and verify every dispatched writer per **Verify** (dispatch).
-2. **Never touch the user's uncommitted files.** Dirty tree → stop and list the paths (see **Interrupted worker** (dispatch) if a worker left them).
+2. **Never touch the user's uncommitted files** (**Clean tree** (conventions-core); a worker left them → **Interrupted worker** (dispatch)).
 3. **Only pass `--fact key=value` from explicit user answers or observed results.** Never invent approvals or gate outcomes.
-4. **Never review your own diff.** Dispatched `reviewer` / `verifier` roles always run in fresh T3 Code threads (`delegate_task`) unless the schema routes `run_inline` (none reachable → `PENDING_REVIEW`).
 
 ## Driver Loop
 
