@@ -17,15 +17,15 @@ QWEN, SWIFT = "strata/qwen4-iq3", "strata/swift-qwen4-iq3"
 # (args, expected KEY=value fields), with no models.env: every role runs on the host unless a flag says otherwise.
 ROUTES = [
     (("--host", "claude", "--host-model", SONNET, "--role", "implementer", "--reachable", "claude,agy"),
-     {"PROVIDER": "claude", "VIA": "delegate_task", "MODEL": SONNET, "EFFORT": "medium", "ON_UNAVAILABLE": "stop", "NOTE": "none"}),
+     {"PROVIDER": "claude", "VIA": "delegate_task", "MODEL": SONNET, "EFFORT": "high", "ON_UNAVAILABLE": "stop", "NOTE": "none"}),
     # No --host-model: dispatch without a model (the provider's default).
     (("--host", "claude", "--role", "phase-implementer", "--reachable", "claude"),
-     {"PROVIDER": "claude", "MODEL": "none", "EFFORT": "medium"}),
+     {"PROVIDER": "claude", "MODEL": "none", "EFFORT": "high"}),
     (("--host", "claude", "--host-model", SONNET, "--role", "fixer", "--reachable", "claude"),
      {"PROVIDER": "claude", "MODEL": SONNET, "EFFORT": "high", "ON_UNAVAILABLE": "stop"}),
     (("--host", "claude", "--host-model", SONNET, "--role", "reviewer", "--reachable", "claude"),
      {"PROVIDER": "claude", "MODEL": SONNET, "EFFORT": "high", "ON_UNAVAILABLE": "pending-review"}),
-    # Flags take <provider>[:<model>]; "host" is the host tool; a model may contain ":".
+    # Flags take <provider>[:<model>][@<effort>]; "host" is the host tool; a model may contain ":".
     (("--host", "claude", "--host-model", SONNET, "--role", "reviewer", "--reviewer", "agy", "--reachable", "claude,agy"),
      {"PROVIDER": "agy", "MODEL": "none"}),
     (("--host", "claude", "--role", "reviewer", "--reviewer", f"agy:{HYDROGEN}", "--reachable", "claude,agy"),
@@ -48,7 +48,7 @@ ROUTES = [
     (("--host", "claude", "--role", "reviewer", "--reviewer", "codex", "--reachable", "claudeAgent,openai"),
      {"PROVIDER": "codex", "VIA": "delegate_task"}),
     (("--host", "pi", "--host-model", QWEN, "--role", "implementer", "--reachable", "pi"),
-     {"PROVIDER": "pi", "VIA": "delegate_task", "MODEL": QWEN, "EFFORT": "medium", "ON_UNAVAILABLE": "stop", "NOTE": "none"}),
+     {"PROVIDER": "pi", "VIA": "delegate_task", "MODEL": QWEN, "EFFORT": "high", "ON_UNAVAILABLE": "stop", "NOTE": "none"}),
 ]
 
 # (args, exit code, text in the next: line)
@@ -100,6 +100,26 @@ SETTING_ROUTES = [
     # "host" without a model runs the host's current model.
     ('BS_REVIEWER="host"\n', ("--host", "pi", "--host-model", QWEN, "--role", "reviewer", "--reachable", "pi"),
      {"PROVIDER": "pi", "MODEL": QWEN}),
+    # A route's @<effort> sets the role's effort, else the role's default; the fixer borrows the implementer's
+    # provider and model but never its effort; a non-effort tail after "@" stays part of the model.
+    (f'BS_IMPLEMENTER="pi:{QWEN}@High"\n', ("--host", "pi", "--role", "phase-implementer", "--reachable", "pi"),
+     {"MODEL": QWEN, "EFFORT": "high"}),
+    (f'BS_IMPLEMENTER="pi:{QWEN}@low"\n', ("--host", "pi", "--role", "fixer", "--reachable", "pi"),
+     {"MODEL": QWEN, "EFFORT": "high"}),
+    (PI_ROLES + f'BS_FIXER="pi:{QWEN}@xhigh"\n', ("--host", "pi", "--role", "fixer", "--reachable", "pi"),
+     {"MODEL": QWEN, "EFFORT": "xhigh"}),
+    (f'BS_REVIEWER="pi:{SWIFT}@medium"\n', ("--host", "pi", "--role", "reviewer", "--reachable", "pi"),
+     {"MODEL": SWIFT, "EFFORT": "medium"}),
+    ('BS_REVIEWER="host@max"\n', ("--host", "pi", "--host-model", QWEN, "--role", "reviewer", "--reachable", "pi"),
+     {"PROVIDER": "pi", "MODEL": QWEN, "EFFORT": "max"}),
+    ('BS_REVIEWER="claude:claude-vertex@20260101"\n', ("--host", "pi", "--role", "reviewer", "--reachable", "pi,claude"),
+     {"MODEL": "claude-vertex@20260101", "EFFORT": "high"}),
+    ('BS_REVIEWER="claude:m@latest"\n', ("--host", "pi", "--role", "reviewer", "--reachable", "pi,claude"),
+     {"MODEL": "m@latest", "EFFORT": "high"}),
+    (f'BS_REVIEWER="pi:{SWIFT}@low"\n', ("--host", "pi", "--role", "reviewer", "--reviewer", f"pi:{SWIFT}", "--reachable", "pi"),
+     {"MODEL": SWIFT, "EFFORT": "high"}),
+    (PI_ROLES, ("--host", "pi", "--role", "implementer", "--implementer", "pi:strata/other@minimal", "--reachable", "pi"),
+     {"MODEL": "strata/other", "EFFORT": "minimal"}),
     # A reviewer from models.env that is unreachable pauses the run for review instead of failing it.
     (f'BS_REVIEWER="claude:{OPUS}"\n', ("--host", "pi", "--role", "reviewer", "--reachable", "pi"),
      {"PROVIDER": "claude", "VIA": "pending-review", "NOTE": "claude (BS_REVIEWER) is not reachable via delegate_task; report PENDING_REVIEW"}),
@@ -139,14 +159,17 @@ class ModelSettingsTests(BsTestCase):
         return json.loads(res.out)
 
     def test_models_report(self) -> None:
-        self.user_models(PI_ROLES + 'BS_FIXER="pi:strata/missing"\nBS_MODEL_PI="old-style"\n')
+        self.user_models(f'BS_IMPLEMENTER="pi:{QWEN}"\nBS_REVIEWER="pi:{SWIFT}@max"\nBS_FIXER="pi:strata/missing@low"\nBS_MODEL_PI="old-style"\n')
         home = self.mkdtemp("home.")
         self.write(os.path.join(home, ".pi", "agent", "models.json"),
                    json.dumps({"providers": {"strata": {"models": [{"id": "qwen4-iq3"}, {"id": "swift-qwen4-iq3"}]}}}))
         report = self.models("--host", "pi", "--reachable", "pi", home=home)
-        self.assertEqual(report["settings"], {"BS_IMPLEMENTER": f"pi:{QWEN}", "BS_REVIEWER": f"pi:{SWIFT}", "BS_FIXER": "pi:strata/missing"})
-        self.assertEqual({r: (v["PROVIDER"], v["MODEL"], v["FROM"]) for r, v in report["routes"].items()}, {
-            "implementer": ("pi", QWEN, "BS_IMPLEMENTER"), "reviewer": ("pi", SWIFT, "BS_REVIEWER"), "fixer": ("pi", "strata/missing", "BS_FIXER"),
+        self.assertEqual(report["settings"], {
+            "BS_IMPLEMENTER": f"pi:{QWEN}", "BS_REVIEWER": f"pi:{SWIFT}@max", "BS_FIXER": "pi:strata/missing@low",
+        })
+        self.assertEqual({r: (v["PROVIDER"], v["MODEL"], v["EFFORT"], v["FROM"]) for r, v in report["routes"].items()}, {
+            "implementer": ("pi", QWEN, "high", "BS_IMPLEMENTER"), "reviewer": ("pi", SWIFT, "max", "BS_REVIEWER"),
+            "fixer": ("pi", "strata/missing", "low", "BS_FIXER"),
         })
         warnings = report["warnings"]
         self.assertEqual(len(warnings), 2, warnings)
@@ -156,7 +179,16 @@ class ModelSettingsTests(BsTestCase):
         text = self.run_bs(self.sandbox, "models", check_tree=False)
         self.assertCode(text, 0)
         self.assertIn("Pass --host <provider>", text.out)
-        self.assertIn(f"BS_REVIEWER     pi:{SWIFT}", text.out)
+        self.assertRegex(text.out, rf"BS_REVIEWER +pi:{SWIFT}@max\n")
+        text = self.run_bs(self.sandbox, "models", "--host", "pi", "--reachable", "pi", check_tree=False)
+        self.assertRegex(text.out, rf"reviewer +pi:{SWIFT} +effort max ")
+        # A plain word after "@" that is not an effort stays in the model name, with a warning (likely a typo).
+        self.user_models(f'BS_IMPLEMENTER="pi:{QWEN}@hgih "\nBS_REVIEWER="claude:m@20260101"\n')
+        report = self.models("--host", "pi", "--reachable", "pi", home=home)
+        self.assertEqual(report["routes"]["implementer"]["MODEL"], f"{QWEN}@hgih")
+        self.assertEqual(report["warnings"][0], f'BS_IMPLEMENTER "pi:{QWEN}@hgih": "@hgih" is not an effort '
+                         "(off, minimal, low, medium, high, xhigh, max), so it is read as part of the model name")
+        self.assertFalse(any("@20260101" in w for w in report["warnings"]), "a dated model is no typo")
 
     def test_models_warns_when_the_reviewer_reviews_its_own_route(self) -> None:
         for content, writers in (

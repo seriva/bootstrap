@@ -21,7 +21,7 @@ Options:
   --host-model <model>       Active session model
   --reachable <csv>          Providers reachable via delegate_task (implies --has-delegate)
   --has-delegate             delegate_task is available
-  --implementer <route>      Implementer route, <provider>[:<model>] (beats BS_IMPLEMENTER in models.env)
+  --implementer <route>      Implementer route, <provider>[:<model>][@<effort>] (beats BS_IMPLEMENTER in models.env)
   --reviewer <route>         Reviewer route (beats BS_REVIEWER)
   --fixer <route>            Defect fixer route (beats BS_FIXER; default: the implementer's)
   --branch <name>            Working branch for git/pr facts (default: current branch)

@@ -1,8 +1,10 @@
 """Role routing (`bs role resolve`) and the model settings report (`bs models`).
 
-Each role (implementer, reviewer, fixer) runs on a route, `<provider>[:<model>]`. Its flag wins, then its key in
+Each role (implementer, reviewer, fixer) runs on a route, `<provider>[:<model>][@<effort>]`. Its flag wins, then its key in
 the user's models.env (BS_IMPLEMENTER, BS_REVIEWER, BS_FIXER), else the host tool with its current model; an
-unset fixer runs the implementer's route. A route without a model runs that provider's own default ("none")."""
+unset fixer runs the implementer's provider and model. A route without a model runs that provider's own default
+("none"). A route without an effort runs at high effort (a fixer on the implementer's route never takes the
+implementer's effort)."""
 
 from __future__ import annotations
 
@@ -16,12 +18,14 @@ Usage: bs role resolve --host <provider> --role <role> [options]
   --host <provider>          Host provider: claude, agy, codex, pi, or host
   --host-model <model>       The host tool's current model, for roles that run on the host
   --role <role>              implementer | phase-implementer | fixer | reviewer
-  --implementer <route>      Implementer route, <provider>[:<model>] (provider: claude|agy|codex|pi|host)
+  --implementer <route>      Implementer route, <provider>[:<model>][@<effort>] (provider: claude|agy|codex|pi|host;
+                             effort: off|minimal|low|medium|high|xhigh|max)
   --reviewer <route>         Reviewer route
   --fixer <route>            Defect fixer route (default: the implementer's)
   --has-delegate             Orchestrator delegate_task is available
   --reachable <csv>          Providers reachable via delegate_task (implies --has-delegate)
 Flags win over BS_IMPLEMENTER, BS_REVIEWER, and BS_FIXER in your models.env (`bs models` shows them).
+EFFORT is the route's @<effort>, else high.
 Prints KEY=value lines: PROVIDER, VIA, MODEL, EFFORT, ON_UNAVAILABLE, NOTE.
   VIA            delegate_task | pending-review
   MODEL          none = dispatch without a model (the provider's default)
@@ -35,7 +39,7 @@ _MODELS_USAGE = """\
 Usage: bs models [--host <provider>] [--host-model <model>] [--reachable <csv>]
                  [--implementer <route>] [--reviewer <route>] [--fixer <route>]
 Shows your model settings (${XDG_CONFIG_HOME:-~/.config}/bootstrap/models.env, read on every run) and, with
---host, the route each role resolves to and where it came from. Without --reachable, every provider counts as
+--host, the route and effort each role resolves to and where the route came from. Without --reachable, every provider counts as
 reachable. Warns about leftover settings bs no longer reads, Pi models that ~/.pi/agent/models.json does not
 define, and a reviewer that runs the same route as the work it reviews.
 Exit: 0 ok, 2 usage or invalid models.env setting.
@@ -53,16 +57,38 @@ _REACHABLE_ALIASES = {
 }
 # role -> (flag, models.env key)
 _SLOTS = {"implementer": ("--implementer", "BS_IMPLEMENTER"), "reviewer": ("--reviewer", "BS_REVIEWER"), "fixer": ("--fixer", "BS_FIXER")}
+_DEFAULT_EFFORT = "high"
+_EFFORTS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
 _KEYS = tuple(key for _, key in _SLOTS.values())
+_ROUTE_FORM = "<provider>[:<model>][@<effort>]"
 
 
-def parse_route(value: str, where: str, fix: str) -> tuple[str, str]:
-    """Split `<provider>[:<model>]`; the model may itself contain ":". Empty or "none" model -> "none"."""
-    provider, _, model = value.strip().partition(":")
+def split_effort(value: str) -> tuple[str, str]:
+    """Split a trailing `@<effort>` off a route: (route, effort or ""). Any other tail after "@" (a dated model
+    `name@20240620`, or `name@latest`) stays part of the model; `bs models` warns when that tail is a plain word."""
+    value = value.strip()
+    route, sep, tail = value.rpartition("@")
+    if sep and tail.strip().lower() in _EFFORTS:
+        return route.strip(), tail.strip().lower()
+    return value, ""
+
+
+def _word_tail(value: str) -> str:
+    """The plain-word tail after a route's last "@" when it is not an effort (a likely typo), else ""."""
+    route, effort = split_effort(value)
+    tail = route.rpartition("@")[2].strip() if "@" in route else ""
+    return tail if not effort and tail.isalpha() else ""
+
+
+def parse_route(value: str, where: str, fix: str) -> tuple[str, str, str]:
+    """Split `<provider>[:<model>][@<effort>]` into (provider, model, effort); the model may itself contain ":".
+    Empty or "none" model -> "none"; no effort -> ""."""
+    route, effort = split_effort(value)
+    provider, _, model = route.partition(":")
     provider, model = provider.strip(), model.strip()
     if provider not in _VALID_PROVIDERS:
         raise BsError(2, f'bs: {where}="{value}" names unknown provider "{provider}" (expected claude, agy, codex, pi, or host)', fix)
-    return provider, model or "none"
+    return provider, model or "none", effort
 
 
 def _route(
@@ -81,25 +107,25 @@ def _route(
     if reachable_csv:
         has_delegate = True
 
-    def slot(name: str) -> tuple[str, str, str]:
-        """(provider, model, source) for one role slot: its flag, else its models.env key, else ("", "", "")."""
+    def slot(name: str) -> tuple[str, str, str, str]:
+        """(provider, model, effort, source) for one role slot: its flag, else its models.env key, else empty."""
         flag, key = _SLOTS[name]
         if flags.get(name):
-            provider, model = parse_route(flags[name], flag, f"fix {flag} as <provider>[:<model>], then retry")
-            return provider, model, flag
+            return (*parse_route(flags[name], flag, f"fix {flag} as {_ROUTE_FORM}, then retry"), flag)
         if models.get(key, "").strip():
             src = sources.get(key, "models.env")
-            provider, model = parse_route(models[key], f"{key} in {src}", f"fix {key} in {src} as <provider>[:<model>], then retry")
-            return provider, model, key
-        return "", "", ""
+            return (*parse_route(models[key], f"{key} in {src}", f"fix {key} in {src} as {_ROUTE_FORM}, then retry"), key)
+        return "", "", "", ""
 
     name = "implementer" if role == "phase-implementer" else role
-    provider, model, source = slot(name)
+    provider, model, effort, source = slot(name)
     if not provider and name == "fixer":
-        provider, model, source = slot("implementer")
+        # The fixer borrows the implementer's provider and model, not its effort.
+        provider, model, _, source = slot("implementer")
         source = f"{source} (implementer)" if source else ""
     if not provider:
         provider, model, source = host, "none", "host"
+    effort = effort or _DEFAULT_EFFORT
     # "host" means the host tool; a route without a model on the host runs its current model.
     if provider == "host":
         provider = host
@@ -143,7 +169,7 @@ def _route(
         "PROVIDER": provider,
         "VIA": "delegate_task",
         "MODEL": model,
-        "EFFORT": "high" if role in ("reviewer", "fixer") else "medium",
+        "EFFORT": effort,
         "ON_UNAVAILABLE": "pending-review" if is_reviewer else "stop",
         "NOTE": "none",
     }, source
@@ -195,7 +221,14 @@ def model_warnings(models: dict[str, str], routes: dict[str, dict[str, str]] | N
     ]
 
     path, catalog = _pi_catalog()
-    candidates = [(key, models.get(key, "")) for key in _KEYS]
+    warnings += [
+        f'{key} "{models[key].strip()}": "@{_word_tail(models[key])}" is not an effort ({", ".join(_EFFORTS)}), '
+        "so it is read as part of the model name"
+        for key in _KEYS
+        if _word_tail(models.get(key, ""))
+    ]
+
+    candidates = [(key, split_effort(models.get(key, ""))[0]) for key in _KEYS]
     candidates += [(f"{role} route", f"{r['PROVIDER']}:{r['MODEL']}") for role, r in routes.items() if "MODEL" in r]
     seen: set[str] = set()
     for label, value in candidates:
@@ -260,7 +293,7 @@ def cmd_models(args: list[str], json_mode: bool = False) -> int:
     for key in _KEYS:
         if models.get(key, "").strip():
             src = sources.get(key, "models.env")
-            parse_route(models[key], f"{key} in {src}", f"fix {key} in {src} as <provider>[:<model>], then retry")
+            parse_route(models[key], f"{key} in {src}", f"fix {key} in {src} as {_ROUTE_FORM}, then retry")
 
     routes: dict[str, dict[str, str]] = {}
     reachable = opts.reachable or ",".join(PROVIDERS)
@@ -292,7 +325,7 @@ def cmd_models(args: list[str], json_mode: bool = False) -> int:
                 print(f"  {role:<11}  {r['ERROR']}")
             else:
                 note = "" if r["NOTE"] == "none" else f"  note: {r['NOTE']}"
-                print(f"  {role:<11}  {r['PROVIDER']}:{r['MODEL']}  (from {r['FROM']}){note}")
+                print(f"  {role:<11}  {r['PROVIDER']}:{r['MODEL']}  effort {r['EFFORT']}  (from {r['FROM']}){note}")
     else:
         print("Pass --host <provider> to see each role's route.")
     for warning in warnings:

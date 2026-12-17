@@ -172,12 +172,18 @@ For everyday edits on your current branch with no clean-tree check or PR:
 `/bs-task` commits only when asked (and only its own files), and `/bs-review` warns without modifying anything if your tree changes during review.
 
 ### Choosing models
-Each role (implementer, reviewer, defect fixer) runs on a route: a provider and, optionally, a model, written `<provider>:<model>` (provider is `claude`, `agy`, `codex`, `pi`, or `host` for your current tool). Set the routes you want in `${XDG_CONFIG_HOME:-~/.config}/bootstrap/models.env`. `bs` reads it on every run, so changes apply without reinstalling:
+Each role (implementer, reviewer, defect fixer) runs on a route: a provider and, optionally, a model and an effort, written `<provider>[:<model>][@<effort>]` (provider is `claude`, `agy`, `codex`, `pi`, or `host` for your current tool). Set the routes you want in `${XDG_CONFIG_HOME:-~/.config}/bootstrap/models.env`. `bs` reads it on every run, so changes apply without reinstalling:
 
 ```sh
 BS_IMPLEMENTER="pi:strata/qwen4-iq3"
 BS_REVIEWER="claude:claude-sonnet-5-5"     # a second opinion from another model family
 BS_FIXER="claude:claude-opus-5-5"          # unset: the implementer's route
+```
+
+To set a role's effort, end its route with `@<effort>`: one of `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`, passed to providers that support it. Without it, a role runs at `high` (a fixer on the implementer's route does not take the implementer's effort):
+
+```sh
+BS_IMPLEMENTER="pi:strata/qwen4-iq3@high"
 ```
 
 A role you leave unset runs on your current tool with its current model. A route without a model uses that provider's own default. To change a route for one run, pass the same form as a flag:
@@ -187,7 +193,7 @@ A role you leave unset runs on your current tool with its current model. A route
 /bs-review --reviewer claude:claude-sonnet-5-5
 ```
 
-To check what each role will run and where that came from:
+To check what each role will run, at what effort, and where that came from:
 
 ```sh
 bs models --host pi                       # add --reachable claude,pi to match a run
