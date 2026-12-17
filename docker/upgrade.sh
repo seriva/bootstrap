@@ -50,13 +50,7 @@ run_in_container() {
     npm update -g --prefix /home/coder/.npm-global 2>/dev/null || true
   fi
 
-  # 5. Bootstrap skills
-  if [ -x "/opt/bootstrap/install.sh" ]; then
-    echo "--> Refreshing bootstrap skills..."
-    /opt/bootstrap/install.sh
-  fi
-
-  # 6. Restart background daemons so entrypoint loop restarts them with new binaries
+  # 5. Restart background daemons so entrypoint loop restarts them with new binaries
   echo "--> Refreshing background daemons..."
   pkill -f "t3 serve" 2>/dev/null || true
 

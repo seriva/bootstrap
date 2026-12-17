@@ -102,8 +102,6 @@ done
 if [ -x "/opt/bootstrap/install.sh" ]; then
   echo "==> Syncing bootstrap skills with newly installed harnesses..."
   /opt/bootstrap/install.sh
-elif [ -x "$HOME/bootstrap/install.sh" ]; then
-  "$HOME/bootstrap/install.sh"
 fi
 
 echo "==> Harness installation complete."

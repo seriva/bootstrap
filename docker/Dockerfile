@@ -58,6 +58,7 @@ COPY --chmod=755 docker/entrypoint.sh /home/coder/entrypoint.sh
 # Copy bootstrap workflows (skills, shared docs, default models) & installer so they are pre-baked into the image
 RUN mkdir -p /opt/bootstrap
 COPY workflows /opt/bootstrap/workflows
+COPY scaffold /opt/bootstrap/scaffold
 COPY --chmod=755 install.sh /opt/bootstrap/install.sh
 RUN chown -R coder:coder /opt/bootstrap
 
@@ -77,12 +78,10 @@ RUN mkdir -p /home/coder/.npm-global \
     /home/coder/workspace
 
 # Build-time worker harnesses to pre-install (comma-separated: claude,codex,agy,pi).
-# harness-install links the bootstrap skills itself; with no workers, link them directly.
+# The bootstrap skills are installed by entrypoint.sh on every start (home dirs are volumes).
 ARG ENABLED_WORKERS="claude,codex,agy,pi"
 RUN if [ -n "${ENABLED_WORKERS}" ]; then \
       /usr/local/bin/harness-install "${ENABLED_WORKERS}"; \
-    else \
-      /opt/bootstrap/install.sh; \
     fi
 
 WORKDIR /home/coder/workspace

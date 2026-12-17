@@ -5,8 +5,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -14,120 +12,15 @@ import unittest
 
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 CLI_DIR = os.path.join(REPO_DIR, "workflows", "cli")
+TESTS_DIR = os.path.dirname(os.path.realpath(__file__))
 BS_BIN = os.path.join(CLI_DIR, "bs")
 
-if CLI_DIR not in sys.path:
-    sys.path.insert(0, CLI_DIR)
+for _path in (CLI_DIR, TESTS_DIR):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
 
 from bs_cli import schema  # noqa: E402
-
-
-def _make_fake_gh(bin_dir: str, fake_dir: str) -> None:
-    os.makedirs(bin_dir, exist_ok=True)
-    os.makedirs(fake_dir, exist_ok=True)
-    gh_path = os.path.join(bin_dir, "gh")
-    with open(gh_path, "w", encoding="utf-8") as f:
-        f.write(
-            f"""#!/usr/bin/env python3
-import json, os, sys
-fake_dir = {fake_dir!r}
-args = sys.argv[1:]
-with open(os.path.join(fake_dir, "calls"), "a", encoding="utf-8") as cf:
-    cf.write(" ".join(args) + "\\n")
-
-def pr_file(branch):
-    safe = branch.replace("/", "_")
-    p = os.path.join(fake_dir, f"pr-{{safe}}.json")
-    if os.path.exists(p):
-        return p
-    return os.path.join(fake_dir, "pr-view.json")
-
-def find_arg(flag):
-    for idx, tok in enumerate(args):
-        if tok == flag and idx + 1 < len(args):
-            return args[idx + 1]
-    return ""
-
-if len(args) >= 2 and args[0] == "pr":
-    sub = args[1]
-    if sub == "view":
-        err = os.path.join(fake_dir, "pr-view.err")
-        if os.path.exists(err):
-            sys.stderr.write(open(err, encoding="utf-8").read())
-            sys.exit(1)
-        branch = args[2] if len(args) > 2 and not args[2].startswith("-") else ""
-        vp = pr_file(branch)
-        if not os.path.exists(vp):
-            sys.stderr.write("no pull requests found for branch\\n")
-            sys.exit(1)
-        if "--jq" in args and "mergeable" in args:
-            sys.stdout.write("MERGEABLE\\n")
-        else:
-            sys.stdout.write(open(vp, encoding="utf-8").read() + "\\n")
-        sys.exit(0)
-    if sub == "create":
-        head = find_arg("--head") or "HEAD"
-        base = find_arg("--base") or "main"
-        body_file = find_arg("--body-file")
-        body = open(body_file, encoding="utf-8").read() if body_file else find_arg("--body")
-        safe = head.replace("/", "_")
-        vp = os.path.join(fake_dir, f"pr-{{safe}}.json")
-        with open(vp, "w", encoding="utf-8") as pf:
-            json.dump({{
-                "state": "OPEN",
-                "isDraft": "--draft" in args,
-                "baseRefName": base,
-                "body": body,
-                "commits": [],
-            }}, pf)
-        sys.stdout.write("https://github.com/test/repo/pull/1\\n")
-        sys.exit(0)
-    if sub == "edit":
-        branch = args[2] if len(args) > 2 and not args[2].startswith("-") else ""
-        vp = pr_file(branch)
-        body_file = find_arg("--body-file")
-        body = open(body_file, encoding="utf-8").read() if body_file else find_arg("--body")
-        with open(vp, encoding="utf-8") as rf:
-            data = json.load(rf)
-        data["body"] = body
-        with open(vp, "w", encoding="utf-8") as wf:
-            json.dump(data, wf)
-        sys.exit(0)
-    if sub == "ready":
-        branch = args[2] if len(args) > 2 and not args[2].startswith("-") else ""
-        vp = pr_file(branch)
-        with open(vp, encoding="utf-8") as rf:
-            data = json.load(rf)
-        data["isDraft"] = False
-        with open(vp, "w", encoding="utf-8") as wf:
-            json.dump(data, wf)
-        sys.exit(0)
-    if sub == "comment":
-        body_file = find_arg("--body-file")
-        body = open(body_file, encoding="utf-8").read() if body_file else find_arg("--body")
-        with open(os.path.join(fake_dir, "comments.log"), "a", encoding="utf-8") as lf:
-            lf.write(body + "\\n---\\n")
-        sys.exit(0)
-    if sub == "checks":
-        if "--json" in args:
-            sys.stdout.write("pass\\ttest\\n")
-        sys.exit(0)
-    if sub == "merge":
-        branch = args[2] if len(args) > 2 and not args[2].startswith("-") else ""
-        vp = pr_file(branch)
-        if os.path.exists(vp):
-            with open(vp, encoding="utf-8") as rf:
-                data = json.load(rf)
-            data["state"] = "MERGED"
-            data["isDraft"] = False
-            with open(vp, "w", encoding="utf-8") as wf:
-                json.dump(data, wf)
-        sys.exit(0)
-sys.stderr.write("unexpected gh call\\n")
-sys.exit(64)
-"""
-        )
-    os.chmod(gh_path, os.stat(gh_path).st_mode | stat.S_IXUSR)
+from support import BsTestCase, write_fake_gh  # noqa: E402
 
 
 class SchemaTests(unittest.TestCase):
@@ -283,11 +176,8 @@ class SchemaTests(unittest.TestCase):
                 json.dump(loop_data, f)
 
             bin_dir = os.path.join(td, "bin")
-            fake_dir = os.path.join(td, "fake-gh")
-            _make_fake_gh(bin_dir, fake_dir)
-            env = os.environ.copy()
-            env["PATH"] = f"{bin_dir}:{env['PATH']}"
-            env["XDG_STATE_HOME"] = os.path.join(td, "xdg-state")
+            write_fake_gh(bin_dir, os.path.join(td, "fake-gh"))
+            env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "XDG_STATE_HOME": os.path.join(td, "xdg-state")}
             res = subprocess.run(
                 [BS_BIN, "--json", "next", "--schema", custom_path, "--branch", "feat/custom-hook"],
                 cwd=REPO_DIR,
@@ -395,36 +285,16 @@ class SchemaTests(unittest.TestCase):
                                 self.assertTrue(set(cond.keys()) <= when_ops, f"{flow_name}.{st_name}: unknown when ops {set(cond.keys()) - when_ops}")
 
 
-class WorkflowEngineAndPromptTests(unittest.TestCase):
+class WorkflowEngineAndPromptTests(BsTestCase):
     def setUp(self) -> None:
-        self.tmp = tempfile.mkdtemp(prefix="bs-test-cli.")
+        super().setUp()
+        self.tmp, self.fake_dir = self.sandbox, self.fake
         self.repo = os.path.join(self.tmp, "repo")
-        self.bin_dir = os.path.join(self.tmp, "bin")
-        self.fake_dir = os.path.join(self.tmp, "fake-gh")
-        self.state_home = os.path.join(self.tmp, "xdg-state")
-        _make_fake_gh(self.bin_dir, self.fake_dir)
-
-        self.env = os.environ.copy()
-        self.env["PATH"] = f"{self.bin_dir}:{self.env['PATH']}"
-        self.env["XDG_STATE_HOME"] = self.state_home
-        self.env["GIT_CONFIG_GLOBAL"] = "/dev/null"
-        self.env["GIT_CONFIG_NOSYSTEM"] = "1"
-        self.env["GIT_AUTHOR_NAME"] = "test"
-        self.env["GIT_AUTHOR_EMAIL"] = "test@example.invalid"
-        self.env["GIT_COMMITTER_NAME"] = "test"
-        self.env["GIT_COMMITTER_EMAIL"] = "test@example.invalid"
-
         os.makedirs(self.repo)
         self._git("init", "-q")
         self._git("branch", "-M", "main")
-        with open(os.path.join(self.repo, "README.md"), "w", encoding="utf-8") as f:
-            f.write("# Test\n")
-        self._git("add", "README.md")
-        self._git("commit", "-q", "-m", "init")
+        self.commit_file(self.repo, "README.md", "# Test\n", "init")
         self._git("update-ref", "refs/remotes/origin/main", "HEAD")
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _git(self, *args: str) -> str:
         res = subprocess.run(["git", *args], cwd=self.repo, env=self.env, text=True, capture_output=True)
@@ -852,9 +722,7 @@ class WorkflowEngineAndPromptTests(unittest.TestCase):
         self.assertIn("custom_review", json.loads(s_ovr.stdout)["states"])
 
     def test_local_loop_lifecycle_never_calls_gh(self) -> None:
-        calls_file = os.path.join(self.tmp, "calls")
-        if os.path.exists(calls_file):
-            os.unlink(calls_file)
+        calls_file = os.path.join(self.fake_dir, "calls")
         # Starting local-loop on base branch (main) must create a feature/fix branch first
         r0 = json.loads(self._bs("--json", "next", "--workflow", "local-loop", "--base", "main").stdout)
         self.assertEqual(r0["STATE"], "create_branch")

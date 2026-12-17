@@ -61,6 +61,15 @@ _REVIEW_NEXT = {
 # ---------------------------------------------------------------------------
 
 
+def _json_field(text: str, key: str) -> str:
+    """Return a top-level string field of a gh --json object, or "" when absent or malformed."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return ""
+    return str(data.get(key, "")) if isinstance(data, dict) else ""
+
+
 def wait_pr_ci(top: str, branch: str) -> str:
     """Wait for PR CI checks and return: pass | skipped | fail <csv> | conflict | none-configured."""
     interval = int(os.environ.get("BS_PR_CI_POLL_INTERVAL", "10"))
@@ -69,19 +78,20 @@ def wait_pr_ci(top: str, branch: str) -> str:
 
     def checks_list() -> list[tuple[str, str]]:
         res = run_gh(
-            ["pr", "checks", branch, "--json", "name,bucket", "--jq", r'.[] | "\(.bucket)\t\(.name)"'],
+            ["pr", "checks", branch, "--json", "name,bucket"],
             cwd=top,
             missing_code=3,
             missing_next=_PR_CI_NEXT[3],
         )
         if res.returncode != 0:
             return []
-        rows: list[tuple[str, str]] = []
-        for ln in res.stdout.splitlines():
-            if "\t" in ln:
-                bucket, name = ln.split("\t", 1)
-                rows.append((bucket, name))
-        return rows
+        try:
+            checks = json.loads(res.stdout)
+        except ValueError:
+            return []
+        if not isinstance(checks, list):
+            return []
+        return [(str(c.get("bucket", "")), str(c.get("name", ""))) for c in checks if isinstance(c, dict)]
 
     retries = 0
     gh_retries = 0
@@ -101,12 +111,12 @@ def wait_pr_ci(top: str, branch: str) -> str:
 
         if "no checks reported" in out:
             m_res = run_gh(
-                ["pr", "view", branch, "--json", "mergeable", "--jq", r'"\(.mergeable)"'],
+                ["pr", "view", branch, "--json", "mergeable"],
                 cwd=top,
                 missing_code=3,
                 missing_next=_PR_CI_NEXT[3],
             )
-            if m_res.returncode == 0 and m_res.stdout.strip() == "CONFLICTING":
+            if m_res.returncode == 0 and _json_field(m_res.stdout, "mergeable") == "CONFLICTING":
                 return "conflict"
             if has_workflows and retries < limit:
                 retries += 1

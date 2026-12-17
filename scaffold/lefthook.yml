@@ -1,4 +1,4 @@
-# Shared hooks (Conventional Commits check) live in lefthook-bootstrap.yml, kept in sync by bootstrap/sync.sh.
+# Shared hooks (Conventional Commits check) live in lefthook-bootstrap.yml, kept in sync by `bs sync`.
 extends:
   - lefthook-bootstrap.yml
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -610,17 +611,20 @@ def resolve_diff_target(top: str, target: str = "") -> dict[str, Any]:
         pr_num = pr_match.group(1)
         pr_arg = pr_num if target.startswith("#") else target
         gh_res = run_gh(
-            ["pr", "view", pr_arg, "--json", "baseRefName,headRefOid", "--jq", r'"\(.baseRefName) \(.headRefOid)"'],
+            ["pr", "view", pr_arg, "--json", "baseRefName,headRefOid"],
             cwd=top,
             missing_code=3,
             missing_next=_DIFF_NEXT_DIFF[3],
         )
         if gh_res.returncode != 0 or not gh_res.stdout.strip():
             raise BsError(3, gh_res.stderr.strip() or f"bs diff: gh pr view failed for {pr_arg}", _DIFF_NEXT_DIFF[3])
-        parts = gh_res.stdout.strip().split()
-        if len(parts) != 2:
+        try:
+            pr_info = json.loads(gh_res.stdout)
+            base, head = str(pr_info["baseRefName"]), str(pr_info["headRefOid"])
+        except (ValueError, TypeError, KeyError) as exc:
+            raise BsError(3, f"bs diff: unexpected gh output: {gh_res.stdout.strip()}", _DIFF_NEXT_DIFF[3]) from exc
+        if not base or not head:
             raise BsError(3, f"bs diff: unexpected gh output: {gh_res.stdout.strip()}", _DIFF_NEXT_DIFF[3])
-        base, head = parts
         fetch_res = run_git(["fetch", "-q", "origin", base, f"+refs/pull/{pr_num}/head:refs/bs-review/pr-{pr_num}"], cwd=top)
         if fetch_res.returncode != 0:
             raise BsError(3, fetch_res.stderr.strip() or "bs diff: git fetch failed", _DIFF_NEXT_DIFF[3])

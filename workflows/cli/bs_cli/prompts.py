@@ -34,7 +34,7 @@ Usage: bs prompt <role> [options]
   --kept-gate <item>       Repeatable kept gate change (supplements/overrides PR state)
   --var <key=value>        Repeatable custom field line included in rendered prompt
   --no-pr-state            Do not query `gh` for PR triage state in verifier prompt
-  --host <provider>        Host provider (agy|claude|codex|pi|copilot) to resolve skill paths
+  --host <provider>        Host provider (agy|claude|codex|pi) to resolve skill paths
   --probe-skill <path>     Explicit path to bs-probe SKILL.md
 On a non-zero exit, the last stderr line is "next: <action>" for the caller."""
 

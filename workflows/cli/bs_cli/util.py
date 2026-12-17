@@ -173,6 +173,8 @@ def load_paths() -> dict[str, Any]:
             data["roles_dir"] = env_roles
         elif "roles_dir" not in data:
             data["roles_dir"] = os.path.join(share_dir, "roles")
+        data.setdefault("scaffold_dir", os.path.join(share_dir, "scaffold"))
+        data.setdefault("source", "")
         return data
 
     shared_dir = os.path.join(workflows_dir, "shared")
@@ -191,8 +193,11 @@ def load_paths() -> dict[str, Any]:
             skill_md = os.path.join(skills_dir, name, "SKILL.md")
             if os.path.isfile(skill_md):
                 skills[name] = skill_md
+    source = os.path.dirname(workflows_dir)
     return {
         "cli": os.path.join(CLI_DIR, "bs"),
+        "source": source,
+        "scaffold_dir": os.path.join(source, "scaffold"),
         "share_dir": shared_dir,
         "flows_dir": flows_dir,
         "roles_dir": roles_dir,

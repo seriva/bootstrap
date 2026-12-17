@@ -1,11 +1,11 @@
 # Agentic Development Bootstrap
 
-A workflow runner, project starter kit, and Docker setup for coding agents (Claude Code, Antigravity, Codex, Pi, and Copilot). It keeps agents testing, using fresh-context reviews, and checking CI instead of marking their own homework.
+A workflow runner, project starter kit, and Docker setup for coding agents (Claude Code, Antigravity, Codex, and Pi). It keeps agents testing, using fresh-context reviews, and checking CI instead of marking their own homework.
 
 What is included:
 - **Workflow engine (`bs` CLI + JSON schemas + Markdown rules)**: Evaluates live git, plan, and PR state against declarative state machines so workflows stay resumable, inspectable, and customizable per repo.
 - **Built-in workflows (`./install.sh`)**: `/bs-plan` and `/bs-run` (`exec`, `loop`, `local-loop`) for planned or automated work, plus `/bs-probe`, `/bs-task`, and `/bs-review` for quick local changes.
-- **Project scaffold and rule sync (`init.sh`, `sync.sh`)**: Sets up `AGENTS.md`, pre-commit hooks (`lefthook`), CI, and `plans/`, and keeps shared rules synced across sibling repos.
+- **Project scaffold and rule sync (`bs init`, `bs sync`)**: Sets up `AGENTS.md`, pre-commit hooks (`lefthook`), CI, and `plans/`, and keeps shared rules synced across sibling repos.
 - **Docker server (`docker/`)**: Container running **T3 Code**, web VS Code (`code-server`), and worker CLIs pre-configured.
 
 ---
@@ -21,7 +21,7 @@ cd ~/dev/bootstrap
 ./install.sh
 ```
 
-This detects the AI tools you have installed and copies the `bs` command (`~/.local/bin/bs`), workflow schemas, role briefs, and slash commands. Re-run `./install.sh` after pulling updates to upgrade and remove old skills.
+This detects the AI tools you have installed and copies the `bs` command (`~/.local/bin/bs`), workflow schemas, role briefs, the project scaffold, and slash commands. After pulling updates, run `bs install` (or `./install.sh` again) to upgrade and remove old skills.
 
 **Docker server**:
 
@@ -38,13 +38,13 @@ Open the URL printed by `t3-pair` to use T3 Code from your laptop or phone.
 
 ```bash
 # Continuous release (apps, sites, games, services)
-~/dev/bootstrap/init.sh ~/dev/my-app --type continuous
+bs init ~/dev/my-app --type continuous
 
 # Versioned release (libraries, compilers, packages with SemVer)
-~/dev/bootstrap/init.sh ~/dev/my-lib --type versioned
+bs init ~/dev/my-lib --type versioned
 ```
 
-`init.sh` stops if any target file already exists; pass `--force` to overwrite.
+`bs init` stops if any target file already exists; pass `--force` to overwrite.
 
 ### 3. Configure the pre-commit gate
 
@@ -77,11 +77,12 @@ flowchart LR
 
 ### Inspecting and debugging with `bs`
 
-You do not normally run `bs` by hand, since skills call it for you. These four commands are useful for checking status or debugging custom workflows (run `bs --help` for the full helper list):
+You do not normally run `bs` by hand, since skills call it for you. These commands are useful for checking status or debugging custom workflows (run `bs --help` for the full helper list):
 
 ```bash
 bs next --workflow loop                 # Where bootstrap thinks this branch is right now
-bs plan state                           # Active plans and next unchecked phase
+bs plan state active                    # Active plans (Draft or In Progress)
+bs plan state plans/auth-plan.md        # A plan's next unchecked phase
 bs schema --workflow loop --format mermaid
 bs schema --validate                    # Validate built-in and .bootstrap/flows/ files
 ```
@@ -178,7 +179,7 @@ You can split implementation and review across different providers so one model 
 
 `--pairing` keeps your current tool as implementer and picks the first other reachable provider (`claude`, `agy`, `codex`, then `pi`) as reviewer. Orchestrated runs (`/bs-run exec`, `/bs-run loop`, `/bs-run local-loop`, and T3 Code `/bs-review`) require **T3 Code (`delegate_task`)**. Outside T3 Code, use `/bs-plan`, `/bs-task`, standalone `/bs-review`, and `/bs-probe`.
 
-Default models and fix-escalation models live in `workflows/shared/models.env`. To override them locally, create `${XDG_CONFIG_HOME:-~/.config}/bootstrap/models.env` and re-run `./install.sh`:
+Default models and fix-escalation models live in `workflows/shared/models.env`. To override them locally, create `${XDG_CONFIG_HOME:-~/.config}/bootstrap/models.env` and re-run `bs install`:
 
 ```sh
 BS_MODEL_AGY="<model-id>"     # also BS_MODEL_CLAUDE, BS_MODEL_CODEX, BS_MODEL_PI
@@ -196,7 +197,7 @@ You can add a new workflow or override a built-in one in a dedicated folder with
 - Per-repository flow: `<repo>/.bootstrap/flows/<name>/workflow.json` (takes priority over global flows of the same name)
 - Per-repository rules: `<repo>/.bootstrap/flows/<name>/rules.md` (referenced via `"rules_ref": "rules.md#<section>"` as bullet lists under `## <section>`)
 - Per-repository roles: `<repo>/.bootstrap/roles/role-<role>.md` (set `"route_role": "implementer" | "fixer" | "reviewer"` in the state)
-- Global flows & rules: `workflows/flows/<name>/workflow.json` and `rules.md` (deployed by `./install.sh`)
+- Global flows & rules: `workflows/flows/<name>/workflow.json` and `rules.md` (deployed by `bs install`)
 
 For example, `<repo>/.bootstrap/flows/hotfix/workflow.json` defines an approval-gated release check:
 
@@ -273,16 +274,17 @@ plans/                                   plans/
     websocket-support-plan.md
 ```
 
-`AGENTS.md` is split into two parts: Part 1 is shared across bootstrapped repos, and Part 2 holds repo-specific commands and notes. `CLAUDE.md` and `.github/copilot-instructions.md` point to it.
+`AGENTS.md` is split into two parts: Part 1 is shared across bootstrapped repos, and Part 2 holds repo-specific commands and notes. `CLAUDE.md` points to it.
 
 ```bash
-./sync.sh             # Sync every sibling repo in ~/dev with a bootstrap AGENTS.md
-./sync.sh --dry-run   # Preview changes without writing
-./sync.sh --check     # Exit 1 if anything drifted (useful in CI)
-./sync.sh ~/dev/app   # Target specific repositories
+cd ~/dev && bs sync       # Every repo directly under ~/dev that has an AGENTS.md
+cd ~/dev/app && bs sync   # Inside a repo: just that repo
+bs sync --dry-run         # Preview changes without writing
+bs sync --check           # Exit 1 if anything drifted (useful in CI)
+bs sync ~/dev/app         # Target specific repositories
 ```
 
-`sync.sh` updates `AGENTS.md` Part 1, tool bridges, `plans/template.md`, `lefthook-bootstrap.yml`, and the managed `.gitignore` block while leaving your Part 2 rules and `lefthook.yml` alone.
+`bs sync` updates `AGENTS.md` Part 1, `CLAUDE.md`, `plans/template.md`, `lefthook-bootstrap.yml`, and the managed `.gitignore` block while leaving your Part 2 rules and `lefthook.yml` alone. It copies from the installed scaffold, so after pulling bootstrap updates run `bs install` first.
 
 ---
 
@@ -291,10 +293,9 @@ plans/                                   plans/
 | Tool / CLI | Skill Location | Supported Modes |
 | :--- | :--- | :--- |
 | Google Antigravity (`agy`) | `~/.gemini/config/skills/` | T3 Code orchestration (`/bs-run`, `/bs-review`) + local inline tools |
-| Claude Code (`claude`) | `~/.claude/skills/` and `~/.claude/commands/` | T3 Code orchestration (`/bs-run`, `/bs-review`) + local inline tools |
+| Claude Code (`claude`) | `~/.claude/skills/` | T3 Code orchestration (`/bs-run`, `/bs-review`) + local inline tools |
 | OpenAI Codex (`codex`) | `~/.codex/skills/` | T3 Code orchestration (`/bs-run`, `/bs-review`) + local inline tools |
 | Pi (`pi`) | `~/.pi/agent/skills/` and `~/.pi/agent/prompts/` | T3 Code orchestration (`/bs-run`, `/bs-review`) + local inline tools |
-| GitHub Copilot / VS Code (`code`) | User prompt files (`.prompt.md`) | Local inline tools (`/bs-plan`, `/bs-task`, standalone `/bs-review`, `/bs-probe`) |
 
 ---
 
@@ -311,7 +312,7 @@ T3_BASE_URL=http://my-host.lan:8012  # URL minted in t3-pair links
 ENABLED_WORKERS=claude,codex,agy,pi  # claude, codex, agy, pi, all
 ```
 
-It binds to `127.0.0.1` by default and refuses to start without `PASSWORD` (or `HASHED_PASSWORD`, unless `CODE_SERVER_AUTH=none`). You can add a worker with `docker compose exec agent harness-install codex`, upgrade in-place with `./upgrade.sh` (or `agent-upgrade` inside the container), or rebuild clean with `./rebuild.sh`.
+It binds to `127.0.0.1` by default and refuses to start without `PASSWORD` (or `HASHED_PASSWORD`, unless `CODE_SERVER_AUTH=none`). You can add a worker with `docker compose exec agent harness-install codex`, upgrade in-place with `./upgrade.sh` (or `agent-upgrade` inside the container), or rebuild clean with `./rebuild.sh`. The bootstrap skills and `bs` CLI are copied into the image when it is built, so `./upgrade.sh` refreshes the worker CLIs but not bootstrap itself; after pulling bootstrap updates, rebuild with `docker compose up -d --build`.
 
 ---
 
@@ -319,18 +320,16 @@ It binds to `127.0.0.1` by default and refuses to start without `PASSWORD` (or `
 
 ```text
 bootstrap/
-├── workflows/          Everything install.sh deploys machine-wide
-│   ├── cli/            Unified `bs` CLI (`schema`, `next`, `prompt`, and git/plan/PR helpers)
+├── workflows/          Everything `bs install` deploys machine-wide
+│   ├── cli/            Unified `bs` CLI (`install`, `init`, `sync`, `schema`, `next`, `prompt`, and git/plan/PR helpers)
 │   ├── flows/          Co-located workflow folders (`<name>/workflow.json` + `rules.md`, plus `workflow.schema.json`)
 │   ├── roles/          Built-in worker role briefs (`role-*.md`)
 │   ├── skills/         Global slash commands (`bs-plan`, `bs-run`, `bs-task`, `bs-review`, `bs-probe`)
 │   └── shared/         Shared convention docs and default `models.env`
 ├── docker/             Agent container (T3 Code, code-server, workers, upgrade scripts)
-├── scaffold/           Starter files copied into new repositories by `init.sh`
-├── install.sh          Installs `bs`, schemas, shared docs, and skills across detected AI tools
-├── init.sh             Scaffolds a new project (--type continuous|versioned)
-├── sync.sh / sync.py   Synchronizes shared rules across sibling repositories
-├── tests/              Lint (`bash -n`, ShellCheck, Python syntax), smoke tests, and CLI/unit tests
+├── scaffold/           Starter files copied into new repositories by `bs init` and kept in sync by `bs sync`
+├── install.sh          First-time install: runs `bs install` from this checkout
+├── tests/              `lint.sh` (bash -n, ShellCheck, Python syntax) and Python tests (`run.py` runs them in parallel)
 ├── .github/workflows/  CI for this repository
 └── AGENTS.md           Project guide for coding agents
 ```

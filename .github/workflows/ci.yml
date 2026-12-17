@@ -28,11 +28,5 @@ jobs:
       - name: ShellCheck
         run: tests/lint.sh
 
-      - name: Sync check
-        run: ./sync.sh --check .
-
-      - name: Helper script tests
-        run: tests/scripts.sh
-
-      - name: Smoke test
-        run: tests/smoke.sh
+      - name: Tests
+        run: tests/run.py

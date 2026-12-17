@@ -6,18 +6,23 @@ import sys
 
 from bs_cli.engine import cmd_next
 from bs_cli.gate import cmd_gate
+from bs_cli.install import cmd_install
 from bs_cli.git_ops import cmd_branch, cmd_commit, cmd_diff, cmd_tree, cmd_verify, cmd_worktree
 from bs_cli.plan import cmd_plan
 from bs_cli.pr import cmd_pr
 from bs_cli.prompts import cmd_prompt
 from bs_cli.review import cmd_review
 from bs_cli.roles import cmd_role
+from bs_cli.scaffold import cmd_init, cmd_sync
 from bs_cli.schema import cmd_schema
 from bs_cli.util import BsError
 
 _ROOT_USAGE = """\
 Usage: bs [--json] <domain> <args...>
 Domains:
+  install  Install bs, flows, roles, docs, scaffold, and bs-* skills for every detected AI tool
+  init     init <dir> [--type continuous|versioned] [--force]: scaffold a new repository
+  sync     sync [--check|--dry-run] [<dir>...]: sync shared rules into bootstrapped repositories
   schema   Inspect, export (text|json|mermaid), or validate workflow schemas
   next     Evaluate live git/plan/PR state and emit the next workflow step
   prompt   Render fresh-context worker prompts for built-in or .bootstrap/roles/ roles
@@ -51,6 +56,9 @@ _DISPATCH = {
     "schema": cmd_schema,
     "next": cmd_next,
     "prompt": cmd_prompt,
+    "install": cmd_install,
+    "init": cmd_init,
+    "sync": cmd_sync,
 }
 
 
@@ -113,6 +121,7 @@ def main(argv: list[str] | None = None) -> None:
         rc = handler(args[1:], json_mode=json_mode)
         sys.exit(rc)
     except BsError as exc:
+        sys.stdout.flush()  # Keep any report printed before the error above it.
         if exc.message:
             sys.stderr.write(exc.message.rstrip("\n") + "\n")
         if exc.next_action:

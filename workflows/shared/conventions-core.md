@@ -5,7 +5,7 @@ Shared conventions referenced by all `bs-*` skills and role briefs. Writer rules
 ## Terms
 Every `bs-*` doc and role brief uses these words and placeholders in exactly this sense.
 - **Notation**:
-  - `{{…}}`: filled in by `install.sh` (an installed doc, role brief, skill, or CLI path).
+  - `{{…}}`: filled in by `bs install` (an installed doc, role brief, skill, or CLI path).
   - `$VAR`: a shell variable or value from an earlier step (e.g. `$TARGET_REPO`, `$WORKING_BRANCH`, `$BASE_BRANCH`, `$PLAN_FILE`). Prompt input lines use plain key names on the left (`TARGET_REPO: $TARGET_REPO`, `BASE: origin/$BASE_BRANCH`, `PROBE_SKILL: …`).
   - `<…>`: a value the agent fills in when running a step or building a prompt (`<BASE>` is the git ref or commit diffed against; in `/bs-run loop`, `<BASE>` is `origin/$BASE_BRANCH`).
 - **Owned**: a defect whose repro runs through a function the diff adds or changes, or through newly written code in a file the diff creates. A function moved from another file with no line edited is not owned (`git blame -s -C5 -C5 <BASE>..HEAD -- <file>` prints each of its lines with a leading `^`). Reviewers judge against the diff under review. Writers take it as `git diff "$(git merge-base "origin/$BASE_BRANCH" HEAD)"`, which includes uncommitted edits; standalone `/bs-task` uses `git diff HEAD` plus its task commits.
