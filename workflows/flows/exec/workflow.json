@@ -16,7 +16,8 @@
     "PHASE_BRANCH": "{phase_branch}",
     "DRIFT": "{drift}",
     "PR_STATE": "{pr_state}",
-    "PR_GATE": "{pr_gate}"
+    "PR_GATE": "{pr_gate}",
+    "PR_CI": "{pr_ci}"
   },
   "states": {
     "select_plan": {
@@ -43,6 +44,11 @@
           "trigger": "multiple_active_plans",
           "target": "ask_plan",
           "when": { "active_plan_count": { "gt": 1 } }
+        },
+        {
+          "trigger": "final_pr_open",
+          "target": "final_pr_open",
+          "when": { "plan_state": "closed", "final_pr_state": { "in": ["ready", "draft", "in-review", "fix-used", "gated"] } }
         },
         {
           "trigger": "plan_already_closed",
@@ -100,6 +106,11 @@
           "trigger": "plan_finishing",
           "target": "finalize_plan",
           "when": { "plan_state": "finishing" }
+        },
+        {
+          "trigger": "phase_pr_ready_ci_skipped",
+          "target": "ask_ci_skipped",
+          "when": { "pr_state": "ready", "pr_ci": "skipped", "ci_skipped_ok": { "ne": true } }
         },
         {
           "trigger": "phase_pr_ready_auto",
@@ -169,28 +180,23 @@
       "next_cmd": "\"{cli}\" next --workflow loop --branch \"{phase_branch}\" --base \"{plan_branch}\" --plan \"{plan_file}\" --phase \"{phase}\"{loop_extra_flags}",
       "next": "{loop_next}",
       "transitions": [
-        { "trigger": "loop_finished", "target": "phase_gate" }
-      ]
-    },
-    "phase_gate": {
-      "description": "Evaluate phase PR REVIEW_STATUS and CI result.",
-      "action": "run_command",
-      "next": "inspect phase PR REVIEW_STATUS and CI status",
-      "transitions": [
-        { "trigger": "blocked_or_pending", "target": "phase_blocked" },
-        { "trigger": "ci_skipped_first_time", "target": "ask_ci_skipped" },
-        { "trigger": "passed_auto", "target": "auto_merge_phase", "guard": "--fact auto=true" },
-        { "trigger": "passed_manual", "target": "awaiting_human_merge" }
+        { "trigger": "loop_finished", "target": "check_plan_state" }
       ]
     },
     "ask_ci_skipped": {
-      "description": "Ask user whether to continue without phase CI or stop to fix workflow `if:`.",
+      "description": "Phase PR passed review but CI skipped every check: ask whether to continue without phase CI or stop to fix the workflow `if:`.",
       "action": "ask_user",
-      "next": "ask user whether to continue without phase CI for this run or stop to remove the branch `if:` filter",
+      "next": "phase PR for `{phase_branch}` passed review but CI skipped every check (a workflow `if:` excludes the branch): ask the user once, even with `auto=true`, whether to continue without phase CI for the rest of this run (then pass `--fact ci_skipped_ok=true` on this and every later `bs next`) or stop to remove the `if:` filter (`--fact ci_skipped_ok=false`)",
       "transitions": [
-        { "trigger": "user_continue_auto", "target": "auto_merge_phase", "guard": "--fact auto=true" },
-        { "trigger": "user_continue_manual", "target": "awaiting_human_merge" },
-        { "trigger": "user_stop", "target": "phase_blocked" }
+        {
+          "trigger": "user_stop",
+          "target": "phase_blocked",
+          "when": { "ci_skipped_ok": false },
+          "set": {
+            "blocked_next": "user stopped: phase PR for `{phase_branch}` is ready but CI skipped every check; report the PR URL and that a workflow `if:` excludes the branch, and stop"
+          }
+        },
+        { "trigger": "user_continue", "target": "check_plan_state", "guard": "--fact ci_skipped_ok=true" }
       ]
     },
     "auto_merge_phase": {
@@ -231,10 +237,11 @@
       "next": "{blocked_next}"
     },
     "final_pr_open": {
-      "description": "Final plan PR opened and CI checked.",
+      "description": "Plan is Completed and its final PR is still open.",
       "action": "stop",
       "terminal": true,
-      "next": "report final plan PR URL and CI status"
+      "emit": { "FINAL_PR_STATE": "{final_pr_state}" },
+      "next": "plan {plan_file} is Completed and its final PR (`{plan_branch}` -> `{base_or_main}`) is open (`{final_pr_state}`): report the PR URL and its `bs pr ci` result, and stop (a human merges it)"
     }
   }
 }

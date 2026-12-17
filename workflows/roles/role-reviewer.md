@@ -41,6 +41,7 @@ From your prompt: `REVIEW_WORKDIR`, `DIFF_TARGET`, `BASE`, `UNTRACKED_FILES` (or
    - **Siblings**: for each defect this diff fixes or mechanism it changes, probe the other paths through it (other callers, input forms, contexts, targets) per **Same root, same fix** (conventions-core).
    - **Leads**: Must-not-break rule 2.
    - **Out of Scope**: only a defect in a different mechanism goes under `### Out of Scope` (not High/Medium/Low), and only when it also exists on `<BASE>` or lies outside the diff's scope.
+     - Not a defect: a repro whose input the language, spec, or reference tool itself rejects (e.g. a program the reference compiler refuses). Leave it out of `### Out of Scope`; mention it under `### Verification Probes Run` if you probed it.
    - **Pre-existing check** (when `<BASE>` is a commit or branch): for a High/Medium finding outside the bug or feature the task or plan targets that plausibly predates the diff, run its own repro on `<BASE>`. The same failure there → append `(pre-existing)` to the finding.
      - Skip the check for a finding inside that scope (an incomplete sibling of the bug or feature) and for one the diff plainly introduced (new code, a new error, a new crash).
      - Fails only on the diff, or worse than on `<BASE>` → no mark.

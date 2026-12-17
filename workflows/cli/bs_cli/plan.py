@@ -85,6 +85,21 @@ def list_active_plans(top: str) -> list[str]:
     return sorted(active)
 
 
+def plan_for_branch(top: str, branch: str) -> str:
+    """Repo-root-relative plan whose plan branch (`feat/<slug>`) is `branch`; "" unless exactly one matches."""
+    if not branch.startswith("feat/"):
+        return ""
+    slug = branch[len("feat/") :]
+    skip = {"roadmap.md", "template.md", "follow-ups.md"}
+    matches = sorted(
+        os.path.relpath(p, top)
+        for pattern in ("*.md", os.path.join("v*", "*.md"), os.path.join("archive", "*.md"))
+        for p in glob.glob(os.path.join(top, "plans", pattern))
+        if os.path.isfile(p) and os.path.basename(p) not in skip and _slug_of(p) == slug
+    )
+    return matches[0] if len(matches) == 1 else ""
+
+
 def parse_plan_info(top: str, plan_arg: str) -> dict[str, Any]:
     """Parse plan state, counts, next phase, and phase title."""
     rel = plan_arg[2:] if plan_arg.startswith("./") else plan_arg

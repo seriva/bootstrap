@@ -248,7 +248,7 @@ bs next --workflow hotfix --fact approved=true
 | Field | What it does |
 | :--- | :--- |
 | `facts` | Live data `bs next` collects first: `none` (no git/GitHub calls), `git`, `pr`, `plan`, or `diff` (combine in an array, e.g. `["git", "pr"]`). |
-| `states` / `transitions` | State graph. Transitions with `when` route automatically top-to-bottom; transitions without `when` document the step edge after an action finishes. |
+| `states` / `transitions` | State graph. Transitions with `when` route automatically top-to-bottom; transitions without `when` document the step edge after an action finishes. `bs next` re-derives the state from live facts on every call, so `bs schema --validate` rejects a non-terminal state that only transitions without `when` lead to. |
 | `rules_ref` / `rules` | Markdown section reference (`"rules.md#<section>"`) or short inline list printed as `RULE` lines whenever that state is active. |
 | `emit` / `emit_optional` | Workflow-wide default `KEY=value` outputs inherited by every state; states add or override keys as needed (`emit_optional` omits empty values). |
 | `role` / `verify` | Built-in role (`implementer`, `fixer`, `reviewer`, `verifier`) or `.bootstrap/roles/role-<name>.md`, plus optional `"verify": "writer"` or `"readonly"`. |

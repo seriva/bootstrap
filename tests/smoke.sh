@@ -244,11 +244,11 @@ for retired in 'git stash' 'unrouted' 'Route rule' 'Routed Follow-ups' 'belong' 
   check_not "installed docs and skills never mention '$retired'" \
     grep -rqF -- "$retired" "$home/.local/share/bootstrap" "$home/.claude/skills"
 done
-# loop flow writes the PR placeholder and role-defect-fixer.md writes the fix-commit subject that pr.py reads;
-# the Gate line itself is written by `bs review set`.
+# loop flow opens the PR with a `bs pr body` body, which writes pr.py's PLACEHOLDER; role-defect-fixer.md writes
+# the fix-commit subject that pr.py reads; the Gate line itself is written by `bs review set`.
 review_state_src="$REPO_DIR/workflows/cli/bs_cli/pr.py"
-placeholder_marker="$(sed -n 's/^PLACEHOLDER = "\(.*\)"$/\1/p' "$review_state_src" 2>/dev/null || true)"
-check "loop workflow writes the pr.py PLACEHOLDER" test -n "$placeholder_marker" -a -n "$(grep -F -- "$placeholder_marker" "$REPO_DIR/workflows/flows/loop/workflow.json")"
+check "loop workflow opens the PR through bs pr body" grep -qF -- '\"{cli}\" pr body' "$REPO_DIR/workflows/flows/loop/workflow.json"
+check "bs pr body writes the pr.py PLACEHOLDER" grep -qF -- 'from bs_cli.pr import PLACEHOLDER' "$REPO_DIR/workflows/cli/bs_cli/pr_body.py"
 fix_suffix_marker="$(sed -n 's/^FIX_SUBJECT_SUFFIX = "\(.*\)"$/\1/p' "$review_state_src" 2>/dev/null || true)"
 check "role-defect-fixer.md writes the pr.py FIX_SUBJECT_SUFFIX" test -n "$fix_suffix_marker" -a -n "$(grep -F -- "$fix_suffix_marker" "$REPO_DIR/workflows/roles/role-defect-fixer.md")"
 for gate in PASSED BLOCKED_BY_DEFECTS BLOCKED_BY_CI; do

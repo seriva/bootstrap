@@ -173,7 +173,7 @@
         },
         "when": {
           "type": "object",
-          "description": "Predicate dictionary checked against live facts. Every entry must match for this transition to fire automatically; `{}` matches unconditionally.",
+          "description": "Predicate dictionary checked against live facts. Every entry must match for this transition to fire automatically; `{}` matches unconditionally. Omit it to document a manual step; every non-terminal state must still be reachable through transitions with `when` (`bs schema --validate` checks this).",
           "additionalProperties": {
             "oneOf": [
               { "type": ["string", "number", "boolean", "null"] },

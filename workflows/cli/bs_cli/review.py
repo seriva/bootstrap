@@ -34,6 +34,10 @@ _CHECK_NEXT = {
 }
 _REVIEW_NEXT_USAGE = "fix the call as the error or usage above says, then retry"
 
+# Headings `bs review check` requires; `bs prompt reviewer|verifier` repeats them as the prompt's last line.
+PASS1_SECTIONS = ("High", "Medium", "Low", "Out of Scope", "Verification Probes Run")
+PASSN_SECTIONS = ("Resolved", "Unresolved", "Verification Probes Run")
+
 HR_RE = re.compile(r"^(?:[-*_]\s*){3,}$")
 NONE_RE = re.compile(
     r"^(?:none(?:\s+found)?|n/?a|nothing(?:\s+(?:unresolved|missed|found|to\s+report))?"
@@ -186,11 +190,7 @@ def check_review_reply(
     with open(reply_file, "r", encoding="utf-8") as f:
         text = f.read()
 
-    required = (
-        ["High", "Medium", "Low", "Out of Scope", "Verification Probes Run"]
-        if pass_num == 1
-        else ["Resolved", "Unresolved", "Verification Probes Run"]
-    )
+    required = list(PASS1_SECTIONS if pass_num == 1 else PASSN_SECTIONS)
     sections = parse_sections(text)
     missing = [h for h in required if h.lower() not in sections]
     if missing:

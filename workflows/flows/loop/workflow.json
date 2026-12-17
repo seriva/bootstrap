@@ -169,12 +169,14 @@
       ]
     },
     "open_draft_pr": {
-      "description": "Push verified working branch and open Draft PR with review placeholder.",
+      "description": "Push verified working branch and open Draft PR with a `bs pr body` body (Summary, Completed Tasks, Quality Gates, Implementation Notes, review placeholder).",
       "action": "run_command",
+      "rules_ref": "rules.md#open-draft-pr",
       "emit": {
         "HEAD": "{head_short}"
       },
-      "next": "push verified branch (`git push -u origin HEAD`) and reuse an open PR (`bs review state` not none/merged/closed) or create a Draft PR (`gh pr create --draft --base \"{base}\" --title \"<feat(<plan-slug>): phase <N> - <phase-name> | <type>[(<scope>)]: <summary>\" --body ...`) with `## Review Status: *Automated AI review & fix cycle in progress...*`",
+      "next_cmd": "\"{cli}\" pr body --summary-file <summary.md> {pr_body_scope} --implementer-reply <reply.md> --gate \"<command>: exit 0 (<secs> s)\"",
+      "next": "push verified branch (`git push -u origin HEAD`) and reuse an open PR (`bs review state` not none/merged/closed), or render the body with `{next_cmd}` into a temp file and create a Draft PR (`gh pr create --draft --base \"{base}\" --title \"<feat(<plan-slug>): phase <N> - <phase-name> | <type>[(<scope>)]: <summary>\" --body-file <body.md>`)",
       "transitions": [
         { "trigger": "pr_opened", "target": "pass1_review" }
       ]
@@ -214,18 +216,7 @@
           "trigger": "reviewer_unreachable",
           "target": "pending_review",
           "when": { "role_via": "pending-review" }
-        },
-        { "trigger": "reply_checked", "target": "pass1_triage" }
-      ]
-    },
-    "pass1_triage": {
-      "description": "Apply same-root check, auto-record (pre-existing), ask user decisions once, record state.",
-      "action": "ask_user",
-      "next": "triage findings, ask any user decisions once, persist via `bs review record`, and re-run `bs next` with `--fact triage_status=<clean|docs-only|needs-fix>`",
-      "transitions": [
-        { "trigger": "clean", "target": "finalize_followups" },
-        { "trigger": "people_docs_only", "target": "docs_fast_path" },
-        { "trigger": "high_or_medium_remain", "target": "fix_turn" }
+        }
       ]
     },
     "docs_fast_path": {
@@ -325,18 +316,10 @@
       ]
     },
     "finalize_followups": {
-      "description": "Record follow-ups and deferred items into plans/follow-ups.md, commit and push if changed.",
+      "description": "Record follow-ups into plans/follow-ups.md (commit and push if changed), then write the review report via `bs review set` per PR_UPDATE_MODE.",
       "action": "run_command",
       "rules_ref": "rules.md#finalize-followups",
       "next": "{finalize_next}",
-      "transitions": [
-        { "trigger": "followups_done", "target": "update_pr_body" }
-      ]
-    },
-    "update_pr_body": {
-      "description": "Write review report via `bs review set` (or `gh pr comment` then `bs review set` if already gated).",
-      "action": "run_command",
-      "next": "write report to a temp file and apply PR_UPDATE_MODE (`replace_placeholder`: `bs review set` with `<report.md>`; `comment_then_set`: `gh pr comment --body-file <report.md>` then `bs review set` without `<report.md>`)",
       "transitions": [
         { "trigger": "status_passed", "target": "wait_ci" },
         { "trigger": "status_blocked_by_defects", "target": "blocked_by_defects" }

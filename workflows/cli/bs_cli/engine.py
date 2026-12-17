@@ -8,7 +8,7 @@ from typing import Any
 
 from bs_cli import state_cache
 from bs_cli.git_ops import resolve_diff_target
-from bs_cli.plan import compute_drift, list_active_plans, parse_plan_info
+from bs_cli.plan import compute_drift, list_active_plans, parse_plan_info, plan_for_branch
 from bs_cli.pr import inspect_pr
 from bs_cli.roles import resolve_role_spec
 from bs_cli.schema import VALID_FACT_PROVIDERS, WorkflowSpec, load_workflow, resolve_all_rules, validate_workflow
@@ -279,6 +279,7 @@ def _collect_git_facts(top: str, opts: dict[str, Any], facts: dict[str, Any]) ->
             "implement_role": "phase-implementer" if (plan or phase) else "implementer",
             "extra_prompt_flags": extra_prompt_flags,
             "plan_flag": f' --plan "{plan}"' if plan else "",
+            "pr_body_scope": f'--plan "{plan}" --phase "{phase}"' if (plan and phase) else '--task "<task>"',
             "passes_str": "Pass 1",
             "fix_shas": "none",
             "pass_num": 2,
@@ -366,6 +367,8 @@ def _collect_exec_facts(top: str, opts: dict[str, Any]) -> dict[str, Any]:
         "drift_note": "",
         "pr_state": "none",
         "pr_gate": "",
+        "pr_ci": "",
+        "final_pr_state": "none",
     }
     if dirty:
         return facts
@@ -376,12 +379,18 @@ def _collect_exec_facts(top: str, opts: dict[str, Any]) -> dict[str, Any]:
         facts["active_plan_count"] = len(active)
         facts["active_plans"] = ",".join(active)
         facts["active_plans_disp"] = ", ".join(active)
-        if not active:
-            facts["plan_missing"] = True
-            return facts
         if len(active) > 1:
             return facts
-        plan = active[0]
+        if active:
+            plan = active[0]
+        else:
+            # A Completed plan is no longer active: on its plan branch (e.g. right after
+            # finalize_plan), use it so a still-open final PR routes to `final_pr_open`.
+            current = run_git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=top).stdout.strip()
+            plan = plan_for_branch(top, current)
+            if not plan:
+                facts["plan_missing"] = True
+                return facts
 
     info = parse_plan_info(top, plan)
     slug = info["slug"]
@@ -404,7 +413,13 @@ def _collect_exec_facts(top: str, opts: dict[str, Any]) -> dict[str, Any]:
         }
     )
 
-    if not on_plan_branch or info["state"] in ("closed", "finishing"):
+    if info["state"] == "closed":
+        # A completed plan with its final PR still open ends in `final_pr_open`, not `plan_closed`.
+        final_state, _ = _split_pr_state(inspect_pr(plan_branch, cwd=top)["state"])
+        facts["final_pr_state"] = final_state
+        return facts
+
+    if not on_plan_branch or info["state"] == "finishing":
         return facts
 
     phase = info["phase"]
@@ -427,6 +442,7 @@ def _collect_exec_facts(top: str, opts: dict[str, Any]) -> dict[str, Any]:
             "drift_note": f" (note related plan drift: {drift})" if drift else "",
             "pr_state": pr_state,
             "pr_gate": pr_gate,
+            "pr_ci": pr.get("ci", ""),
         }
     )
     return facts

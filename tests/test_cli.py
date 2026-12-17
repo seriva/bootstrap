@@ -185,6 +185,43 @@ class SchemaTests(unittest.TestCase):
             for key in ("NOTE", "MODEL", "VIA"):
                 self.assertIn(f"output key '{key}' is reserved", res.stderr)
 
+    def test_validate_rejects_states_bs_next_never_emits(self) -> None:
+        # Regression: exec's phase_gate/ask_ci_skipped were reachable only through transitions without
+        # `when`, so the skipped-CI safeguard never ran. Terminal states may end a manual step.
+        with tempfile.TemporaryDirectory(prefix="bs-schema.") as td:
+            path = os.path.join(td, "dead.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(
+                    {
+                        "schema_version": 1,
+                        "name": "dead",
+                        "start_state": "s0",
+                        "states": {
+                            "s0": {
+                                "action": "evaluate",
+                                "transitions": [{"trigger": "go", "target": "work", "when": {"x": True}}],
+                            },
+                            "work": {
+                                "action": "run_command",
+                                "next": "work",
+                                "transitions": [{"trigger": "done", "target": "gate"}],
+                            },
+                            "gate": {
+                                "action": "ask_user",
+                                "next": "ask",
+                                "transitions": [{"trigger": "ok", "target": "end"}],
+                            },
+                            "end": {"action": "stop", "terminal": True, "next": "done"},
+                        },
+                    },
+                    f,
+                )
+            res = subprocess.run([BS_BIN, "schema", "--schema", path, "--validate"], text=True, capture_output=True)
+            self.assertEqual(res.returncode, 4)
+            self.assertIn("dead.gate: only reachable through transitions without `when`", res.stderr)
+            self.assertNotIn("dead.end:", res.stderr)
+            self.assertNotIn("dead.work:", res.stderr)
+
     def test_custom_schema_validation_and_execution(self) -> None:
         with tempfile.TemporaryDirectory(prefix="bs-schema.") as td:
             bad_path = os.path.join(td, "bad.json")
@@ -600,6 +637,22 @@ class WorkflowEngineAndPromptTests(unittest.TestCase):
         self.assertEqual(json.loads(r_auto.stdout)["STATE"], "auto_merge_phase")
         r_man = self._bs("--json", "next", "--workflow", "exec", "--plan", "plans/alpha-plan.md")
         self.assertEqual(json.loads(r_man.stdout)["STATE"], "awaiting_human_merge")
+
+        # Ready phase PR whose CI skipped every check -> ask the user even with auto=true
+        self._write_pr("OPEN", False, "**Gate:** PASSED (1 pass; CI: skipped, no check ran)")
+        exec_args = ("--json", "next", "--workflow", "exec", "--plan", "plans/alpha-plan.md")
+        d_skip = json.loads(self._bs(*exec_args, "--fact", "auto=true").stdout)
+        self.assertEqual(d_skip["STATE"], "ask_ci_skipped")
+        self.assertEqual(d_skip["ACTION"], "ask_user")
+        self.assertEqual(d_skip["PR_CI"], "skipped")
+        self.assertIn("ci_skipped_ok=true", d_skip["next"])
+        ok_auto = json.loads(self._bs(*exec_args, "--fact", "auto=true", "--fact", "ci_skipped_ok=true").stdout)
+        self.assertEqual(ok_auto["STATE"], "auto_merge_phase")
+        ok_man = json.loads(self._bs(*exec_args, "--fact", "ci_skipped_ok=true").stdout)
+        self.assertEqual(ok_man["STATE"], "awaiting_human_merge")
+        stop = json.loads(self._bs(*exec_args, "--fact", "auto=true", "--fact", "ci_skipped_ok=false").stdout)
+        self.assertEqual(stop["STATE"], "phase_blocked")
+        self.assertIn("user stopped", stop["next"])
         self._clear_pr()
 
         # Standalone review without delegate -> run_inline; with reachable -> dispatch
@@ -637,6 +690,19 @@ class WorkflowEngineAndPromptTests(unittest.TestCase):
         self.assertIn("Bug D", vp.stdout)
         self.assertIn("eslint: rule", vp.stdout)
         self.assertIn("Code Reviewer (Pass 2)", vp.stdout)
+        self.assertIn("`### Resolved`, `### Unresolved`, `### Verification Probes Run`", vp.stdout.strip().splitlines()[-1])
+
+        # Reviewer prompt ends with the required headings, after any leads passed via --extra-file
+        leads = os.path.join(self.tmp, "leads.md")
+        with open(leads, "w", encoding="utf-8") as f:
+            f.write("### Deviations\n- moved guard into helper\n")
+        rp = self._bs("prompt", "reviewer", "--base", "main", "--pass", "1", "--extra-file", leads)
+        self.assertEqual(rp.returncode, 0, rp.stderr)
+        last = rp.stdout.strip().splitlines()[-1]
+        self.assertTrue(last.startswith("Reply format"), last)
+        for heading in ("High", "Medium", "Low", "Out of Scope", "Verification Probes Run"):
+            self.assertIn(f"`### {heading}`", last)
+        self.assertLess(rp.stdout.index("moved guard into helper"), rp.stdout.index("Reply format"))
 
     def test_custom_named_repo_workflow_and_fact_flag(self) -> None:
         hotfix_dir = os.path.join(self.repo, ".bootstrap", "flows", "hotfix")
@@ -882,6 +948,53 @@ class WorkflowEngineAndPromptTests(unittest.TestCase):
         self.assertEqual(r7["STATE"], "implement")
         self.assertFalse(os.path.exists(calls_file), f"local-loop unexpectedly invoked gh: {calls_file}")
 
+    def test_pr_body_renders_plan_tasks_gates_and_notes(self) -> None:
+        os.makedirs(os.path.join(self.repo, "plans"), exist_ok=True)
+        with open(os.path.join(self.repo, "plans", "gamma-plan.md"), "w", encoding="utf-8") as f:
+            f.write(
+                "# Gamma\n\n**Status:** In Progress\n\n## Implementation Tasks\n\n"
+                "### Phase 1: Core\n- [x] Task 1.1: core\n\n"
+                "### Phase 2: Polish\n- [x] Task 2.1: polish parser\n  - Test: `t.py`\n"
+                "```\n- [ ] Task 9.9: fenced, not a task\n```\n- [ ] Task 2.2: polish docs\n\n"
+                "## Risks\n- [ ] Task 3.1: not under Implementation Tasks\n"
+            )
+        summary = os.path.join(self.tmp, "summary.md")
+        with open(summary, "w", encoding="utf-8") as f:
+            f.write("Polishes the parser and docs.\n")
+        reply = os.path.join(self.tmp, "reply.md")
+        with open(reply, "w", encoding="utf-8") as f:
+            f.write(
+                "Done.\n\n### Deviations\n- Guard moved into a helper.\n\n### Side Sightings\n- maybe a bug\n\n"
+                "### Tests Changed\nNone\n\n### Gate Changes\nNone\n\nFull gate: exit 0 @ abc1234 (9s)\n"
+            )
+        res = self._bs(
+            "pr", "body", "--summary-file", summary, "--plan", "plans/gamma-plan.md", "--phase", "2",
+            "--implementer-reply", reply, "--gate", "`make lint`: exit 0 (2 s)",
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        body = res.stdout
+        heads = [ln for ln in body.splitlines() if ln.startswith("## ")]
+        self.assertEqual(
+            heads,
+            ["## Summary", "## Completed Tasks", "## Quality Gates", "## Implementation Notes",
+             "## Review Status: *Automated AI review & fix cycle in progress...*"],
+        )
+        self.assertIn("- [x] Task 2.1: polish parser\n- [ ] Task 2.2: polish docs\n", body)
+        for absent in ("Task 1.1", "Task 9.9", "Task 3.1", "Test: `t.py`", "maybe a bug", "### Tests Changed", "### Gate Changes"):
+            self.assertNotIn(absent, body)
+        self.assertIn("- [x] Full gate: exit 0 @ abc1234 (9s)\n- [x] `make lint`: exit 0 (2 s)\n", body)
+        self.assertIn("### Deviations\n\n- Guard moved into a helper.", body)
+
+        # Usage errors end in a next: line
+        for bad in (
+            ("pr", "body", "--summary-file", summary),
+            ("pr", "body", "--summary-file", summary, "--plan", "plans/gamma-plan.md", "--phase", "7"),
+            ("pr", "body", "--summary-file", os.path.join(self.tmp, "missing.md"), "--task", "x"),
+        ):
+            r = self._bs(*bad)
+            self.assertEqual(r.returncode, 2, bad)
+            self.assertTrue(r.stderr.strip().splitlines()[-1].startswith("next:"), r.stderr)
+
     def test_branch_create_guardrails(self) -> None:
         self._init_bare_origin()
         for bad in ("main", "invalid", "feat/BadUpper"):
@@ -940,12 +1053,21 @@ class WorkflowEngineAndPromptTests(unittest.TestCase):
         # open_draft_pr -> push & stateful `gh pr create --draft` -> pass1_review
         s3 = json.loads(self._bs("--json", "next", "--workflow", "loop").stdout)
         self.assertEqual(s3["STATE"], "open_draft_pr")
+        self.assertIn('pr body --summary-file <summary.md> --task "<task>"', s3["NEXT_CMD"])
+        self.assertTrue(any("only via" in r and "pr body" in r for r in s3["RULES"]))
         self._git("push", "-q", "-u", "origin", "HEAD")
+        summary_md = os.path.join(self.tmp, "summary.md")
+        with open(summary_md, "w", encoding="utf-8") as f:
+            f.write("Adds the feature.\n")
+        body_res = self._bs("pr", "body", "--summary-file", summary_md, "--task", "Add feature", "--gate", "lint: exit 0 (1 s)")
+        self.assertEqual(body_res.returncode, 0, body_res.stderr)
+        body_md = os.path.join(self.tmp, "body.md")
+        with open(body_md, "w", encoding="utf-8") as f:
+            f.write(body_res.stdout)
         pr_res = subprocess.run(
             [
                 "gh", "pr", "create", "--draft", "--base", "main", "--head", "feat/e2e-loop",
-                "--title", "feat: add feature",
-                "--body", "## Review Status: *Automated AI review & fix cycle in progress...*",
+                "--title", "feat: add feature", "--body-file", body_md,
             ],
             cwd=self.repo, env=self.env, text=True, capture_output=True, check=True,
         )
@@ -996,6 +1118,12 @@ class WorkflowEngineAndPromptTests(unittest.TestCase):
         with open(rep1, "w", encoding="utf-8") as f:
             f.write("### Findings\n- Unresolved edge case\n")
         self.assertEqual(self._bs("review", "set", "feat/e2e-loop", "BLOCKED_BY_DEFECTS", "2 passes", rep1).returncode, 0)
+        with open(os.path.join(self.fake_dir, "pr-feat_e2e-loop.json"), encoding="utf-8") as f:
+            pr_body = json.load(f)["body"]
+        # The report lands under Review Status; the bs pr body sections stay above it.
+        for heading in ("## Summary", "## Completed Tasks", "## Quality Gates", "## Review Status", "### Findings"):
+            self.assertIn(heading, pr_body)
+        self.assertLess(pr_body.index("## Quality Gates"), pr_body.index("**Gate:** BLOCKED_BY_DEFECTS"))
         self.assertEqual(json.loads(self._bs("--json", "next", "--workflow", "loop").stdout)["STATE"], "blocked_by_defects")
 
         # User grants Fix Turn -> user_granted_fix -> commit + record Fix 2 -> Pass 3 -> clean -> comment_then_set -> wait_ci -> already_ready
@@ -1117,6 +1245,40 @@ class WorkflowEngineAndPromptTests(unittest.TestCase):
         self._git("commit", "-q", "-m", "docs: complete beta plan")
         e4 = json.loads(self._bs("--json", "next", "--workflow", "exec", "--plan", "plans/beta-plan.md").stdout)
         self.assertEqual(e4["STATE"], "plan_closed")
+
+        # Final PR open -> final_pr_open (not "already completed"); merged -> plan_closed again
+        final_pr = os.path.join(self.fake_dir, "pr-feat_beta.json")
+        with open(final_pr, "w", encoding="utf-8") as f:
+            json.dump({"state": "OPEN", "isDraft": False, "baseRefName": "main", "body": "Final PR", "commits": []}, f)
+        e5 = json.loads(self._bs("--json", "next", "--workflow", "exec", "--plan", "plans/beta-plan.md").stdout)
+        self.assertEqual(e5["STATE"], "final_pr_open")
+        self.assertEqual(e5["FINAL_PR_STATE"], "ready")
+        self.assertNotIn("already", e5["next"])
+
+        # Bare `bs next` (no --plan) on the plan branch finds the Completed plan through `feat/<slug>`,
+        # also after a continuous plan moved to plans/archive/.
+        e5_bare = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
+        self.assertEqual(e5_bare["STATE"], "final_pr_open")
+        self.assertEqual(e5_bare["PLAN_FILE"], "plans/beta-plan.md")
+        os.makedirs(os.path.join(self.repo, "plans", "archive"), exist_ok=True)
+        self._git("mv", "plans/beta-plan.md", "plans/archive/beta-plan.md")
+        self._git("commit", "-q", "-m", "docs: archive beta plan")
+        e5_arch = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
+        self.assertEqual(e5_arch["STATE"], "final_pr_open")
+        self.assertEqual(e5_arch["PLAN_FILE"], "plans/archive/beta-plan.md")
+
+        subprocess.run(["gh", "pr", "merge", "feat/beta"], cwd=self.repo, env=self.env, check=True)
+        e6 = json.loads(self._bs("--json", "next", "--workflow", "exec", "--plan", "plans/archive/beta-plan.md").stdout)
+        self.assertEqual(e6["STATE"], "plan_closed")
+        e6_bare = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
+        self.assertEqual(e6_bare["STATE"], "plan_closed")
+        self.assertIn("already completed", e6_bare["next"])
+
+        # Off a plan branch with no active plan, it still says there is nothing to run.
+        self._git("checkout", "-q", "-b", "chore/after-beta")
+        e7 = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
+        self.assertEqual(e7["STATE"], "plan_closed")
+        self.assertIn("no active plan", e7["next"])
 
     def test_local_loop_no_remote_end_to_end(self) -> None:
         nr_repo = os.path.join(self.tmp, "no-remote")

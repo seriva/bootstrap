@@ -23,7 +23,7 @@ Domains:
   prompt   Render fresh-context worker prompts for built-in or .bootstrap/roles/ roles
   plan     plan state [active|<plan>] | plan drift <plan> <base> | plan branch <plan>
   review   review state|get|record|set|ci|check
-  pr       pr ci <branch>
+  pr       pr ci <branch> | pr body --summary-file <file> (--plan <plan> --phase <N> | --task "<task>") [...]
   tree     tree hash | dirty | baseline -- <paths...>
   branch   branch create <type>/<task-slug> [--base <branch>] [--local]
   commit   Safe allow-listed commit with hook checks

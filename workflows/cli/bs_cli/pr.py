@@ -23,11 +23,13 @@ STATE_BLOCK_RE = re.compile(
 )
 GATE_LINE_RE = re.compile(r"\*\*Gate(?::\*\*|\*\*:)\s*([A-Z_]+)")
 GATE_MARKER_RE = re.compile(r"\*\*Gate(?::\*\*|\*\*:)")
+GATE_CI_RE = re.compile(r"\bCI:\s*([a-z][a-z-]*)")
 VALID_GATES = {"PASSED", "BLOCKED_BY_DEFECTS", "BLOCKED_BY_CI"}
 
 _PR_CI_USAGE = """\
 Usage: bs pr ci <branch>
-Watches the checks of <branch>'s PR (gh pr checks --watch --fail-fast) and prints one line:
+       bs pr body --summary-file <file> (--plan <plan> --phase <N> | --task "<task>") [--implementer-reply <file>] [--gate "<line>"]...
+`pr ci` watches the checks of <branch>'s PR (gh pr checks --watch --fail-fast) and prints one line:
   pass | skipped | fail <check>,... | conflict | none-configured
 Exit: 0 ok, 2 usage or not a repo, 3 gh failed after its retries (e.g. no PR for <branch>).
 On a non-zero exit, the last stderr line is "next: <action>" for the caller."""
@@ -128,6 +130,10 @@ def wait_pr_ci(top: str, branch: str) -> str:
 
 
 def cmd_pr(args: list[str], json_mode: bool = False) -> int:
+    if args and args[0] == "body":
+        from bs_cli.pr_body import cmd_pr_body  # lazy: pr_body imports review, which imports pr
+
+        return cmd_pr_body(args[1:], json_mode=json_mode)
     if len(args) != 2 or args[0] != "ci" or not args[1] or args[1].startswith("-"):
         raise BsError(2, _PR_CI_USAGE, _PR_CI_NEXT[2])
     top = repo_root(prefix="bs pr ci", next_action=_PR_CI_NEXT[2])
@@ -265,6 +271,7 @@ def inspect_pr(branch: str, cwd: str | None = None) -> dict[str, Any]:
 
     gate = ""
     gate_passes = 0
+    gate_ci = ""
     for ln in body.splitlines():
         m = GATE_LINE_RE.search(ln)
         if m:
@@ -272,6 +279,9 @@ def inspect_pr(branch: str, cwd: str | None = None) -> dict[str, Any]:
             pm = re.search(r"\((\d+)\s+pass(?:es)?", ln)
             if pm:
                 gate_passes = int(pm.group(1))
+            cm = GATE_CI_RE.search(ln)
+            if cm:
+                gate_ci = cm.group(1)
             break
 
     triage_state, _ = load_state(body) if (PLACEHOLDER in body or STATE_START in body) else (default_state(), None)
@@ -297,6 +307,7 @@ def inspect_pr(branch: str, cwd: str | None = None) -> dict[str, Any]:
         "has_gate_line": bool(GATE_MARKER_RE.search(body)),
         "gate": gate,
         "gate_passes": gate_passes,
+        "ci": gate_ci,
         "triage": triage_state,
     }
 

@@ -8,6 +8,7 @@ from typing import Any
 
 from bs_cli.plan import parse_plan_info
 from bs_cli.pr import _fetch_body, load_state
+from bs_cli.review import PASS1_SECTIONS, PASSN_SECTIONS
 from bs_cli.schema import resolve_role_doc
 from bs_cli.util import BsError, has_ref, load_paths, print_json, repo_root, run_git
 
@@ -82,6 +83,15 @@ def _append_vars_and_extra(lines: list[str], extra: str, custom_vars: dict[str, 
     if extra:
         lines.append(f"\n{extra}")
     return "\n".join(lines)
+
+
+def _reply_format(sections: tuple[str, ...], tail: str) -> str:
+    """Last prompt line: the required reply headings, placed after any leads so a worker sees it last."""
+    heads = ", ".join(f"`### {h}`" for h in sections)
+    return (
+        f"\nReply format (`bs review check` rejects a reply missing any of these headings): {heads}. "
+        f"Keep every heading even when it has no items (write `None` under it){tail}."
+    )
 
 
 def build_prompt(role: str, opts: dict[str, Any]) -> str:
@@ -175,7 +185,8 @@ def build_prompt(role: str, opts: dict[str, Any]) -> str:
             *[f"  {u}" for u in untracked_lines.splitlines()],
             "  ```",
         ]
-        return _append_vars_and_extra(lines, extra, opts.get("vars"))
+        body = _append_vars_and_extra(lines, extra, opts.get("vars"))
+        return body + "\n" + _reply_format(PASS1_SECTIONS, ", and end with `LGTM` when `### High` and `### Medium` are empty")
 
     if role == "fixer":
         if not branch or not base:
@@ -233,7 +244,10 @@ def build_prompt(role: str, opts: dict[str, Any]) -> str:
             f"- `Defect Fixer` `### Side Sightings`, `### Unconfirmed`, `### Tests Changed`, and `### Gate Changes`: {extra_block}",
             f"- `PROBE_SKILL`: `{probe_skill}`",
         ]
-        return _append_vars_and_extra(lines, "", opts.get("vars"))
+        body = _append_vars_and_extra(lines, "", opts.get("vars"))
+        return body + "\n" + _reply_format(
+            PASSN_SECTIONS, "; add `### Missed`, `### Out of Scope`, or `### Unconfirmed` only when they have items"
+        )
 
     # Generic custom role prompt (resolved from .bootstrap/roles/role-<name>.md or shared docs)
     lines = [

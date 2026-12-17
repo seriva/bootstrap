@@ -39,7 +39,7 @@
       "rules_ref": "rules.md#execute-inline",
       "next": "run role-reviewer inline against DIFF in WORKDIR, then clean up PR worktree (if any) and compare `bs tree hash`",
       "transitions": [
-        { "trigger": "review_completed", "target": "verify_and_cleanup" }
+        { "trigger": "review_completed", "target": "done" }
       ]
     },
     "execute_review": {
@@ -57,16 +57,7 @@
           "target": "pending_review",
           "when": { "role_via": "pending-review" }
         },
-        { "trigger": "review_completed", "target": "verify_and_cleanup" }
-      ]
-    },
-    "verify_and_cleanup": {
-      "description": "Cleanup PR worktree, re-check `bs tree hash`, verify reply sections, echo and return.",
-      "action": "run_command",
-      "next": "cleanup PR worktree (if any), compare `bs tree hash`, verify sections, and return findings",
-      "transitions": [
-        { "trigger": "verified", "target": "done" },
-        { "trigger": "missing_sections_retry_exhausted", "target": "pending_review" }
+        { "trigger": "review_completed", "target": "done" }
       ]
     },
     "pending_review": {
@@ -76,10 +67,10 @@
       "next": "report PENDING_REVIEW and stop (no reachable delegate_task reviewer)"
     },
     "done": {
-      "description": "Review complete and returned to caller.",
+      "description": "Review finished: clean up the PR worktree, re-check `bs tree hash`, verify reply sections, echo, and return.",
       "action": "stop",
       "terminal": true,
-      "next": "echo findings and return"
+      "next": "clean up the PR worktree (if any), compare `bs tree hash`, verify reply sections (missing -> re-dispatch once, else PENDING_REVIEW), then echo findings and return"
     }
   }
 }

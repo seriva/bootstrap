@@ -69,7 +69,7 @@ Follow **Audiences** (AGENTS.md), **Changelog** (AGENTS.md), and **Docs** (AGENT
 - Fix the shared mechanism once instead of patching individual callers.
 
 **What goes in the ledger**:
-- Real bugs outside the diff's scope (`### Out of Scope`).
+- Real bugs outside the diff's scope (`### Out of Scope`). Input the language, spec, or reference tool itself rejects is not a bug: it never goes in the ledger.
 - Unfixed **Behavioural** `### Low` items.
 - Do not fix these here per **Scope** (AGENTS.md), and do not leave them only in a PR body.
 - Pure style or wording nits stay in the PR body only.

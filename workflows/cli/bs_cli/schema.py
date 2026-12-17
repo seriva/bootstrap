@@ -520,6 +520,19 @@ def validate_workflow(
             elif tr.target not in visited:
                 queue.append(tr.target)
 
+    # `bs next` re-derives the active state from live facts on every call and follows only
+    # transitions with a `when`; one without `when` documents the manual step the orchestrator
+    # takes before re-running `bs next`. A non-terminal state that no `when` chain reaches is
+    # never emitted, so its `next`, rules, and any ask_user safeguard silently never run.
+    emitted: set[str] = set()
+    queue = [wf.start_state]
+    while queue:
+        cur = queue.pop()
+        if cur in emitted or cur not in wf.states:
+            continue
+        emitted.add(cur)
+        queue.extend(tr.target for tr in wf.states[cur].transitions if tr.when is not None)
+
     def _check_reserved(keys: Any, where: str) -> None:
         for key in sorted(set(keys) & RESERVED_OUTPUT_KEYS):
             errors.append(f"{where}: output key '{key}' is reserved for `bs next` (rename it, e.g. '<PREFIX>_{key}')")
@@ -531,6 +544,11 @@ def validate_workflow(
             _check_reserved([k for k in tr.set_values if k.isupper()], f"{wf.name}.{st_name}.{tr.trigger}")
         if st_name not in visited:
             errors.append(f"{wf.name}.{st_name}: unreachable state from '{wf.start_state}'")
+        elif st_name not in emitted and not st.terminal:
+            errors.append(
+                f"{wf.name}.{st_name}: only reachable through transitions without `when`, so `bs next` never emits it "
+                "(give an inbound transition a `when` over a live fact, or fold the state into the one before it)"
+            )
         if st.action not in VALID_ACTIONS:
             errors.append(f"{wf.name}.{st_name}: invalid action '{st.action}'")
         if st.verify not in VALID_VERIFY_MODES:
