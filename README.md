@@ -102,10 +102,11 @@ flowchart TD
         Plan --> EP["/bs-run exec<br/>Runs phase by phase"]
         EP --> DL["/bs-run loop<br/>TDD -> Gates -> 2-pass review -> PR"]
         DL -->|"Phase PR merged"| EP
-        EP --> Final["Final PR into main"]
     end
 
+    EP -->|"All phases done"| Final["Final PR into main<br/>You review & merge"]
     DL -->|"Unresolved after pass 2"| Human["Draft PR, you step in"]
+    Human -.->|"Resolved: re-run /bs-run exec"| EP
     DL -.->|"Logs out-of-scope bugs"| FU["plans/follow-ups.md"]
     FU -.->|"Schedule later with /bs-plan follow-ups"| DP
 ```
@@ -140,7 +141,9 @@ Runs each unchecked phase in order, resumes open phase PRs cleanly if interrupte
 /bs-run exec plans/v1.8.0/auth-plan.md
 /bs-run exec --auto plans/v1.8.0/auth-plan.md     # Auto-merges passing phase PRs
 ```
-If your working tree is dirty, `/bs-run exec` stops and lists the files instead of touching them. Even with `--auto`, it halts if a phase PR is blocked by unresolved bugs, failing CI, or an unreachable reviewer.
+The final PR into `main` is always left for you to review and merge, even with `--auto`; the run ends by reporting its URL and CI result.
+
+If your working tree is dirty, `/bs-run exec` stops and lists the files instead of touching them. Even with `--auto`, it halts if a phase PR is blocked by unresolved bugs, failing CI, or an unreachable reviewer. To continue, either fix the PR yourself and mark it ready for review, or re-run with `--user-granted` to allow one more fix turn and a fresh review; re-running `/bs-run exec` (or `/bs-run loop` for a standalone task) then picks up at that PR instead of redoing the phase.
 
 ### 3. Deliver a task or phase with `/bs-run loop` or `/bs-run local-loop`
 Runs inside **T3 Code** using separate fresh-context workers so the reviewer never shares the implementer's context:
