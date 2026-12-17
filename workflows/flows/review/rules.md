@@ -7,7 +7,7 @@ Judgement and orchestration rules for the `review` workflow (`workflows/flows/re
 - Record `{cli} tree hash` before reviewing and re-check after: on hash mismatch undo nothing and list `git status --porcelain` under `### Working Tree Changed` (standalone: still echo findings; orchestrated: PENDING_REVIEW).
 - `DIFF_NOTE=last-commit` -> nothing changed against the base, so the last commit is reviewed; say so in the output.
 - Clean up any temporary PR worktree via `{cli} diff cleanup {workdir} {pr}` when PR is non-empty.
-- Never self-review when delegate_task is available or when orchestrated (stay on HOST_PROVIDER unless user passed --reviewer/--pairing/--reviewer-model; unreachable -> PENDING_REVIEW).
+- Never self-review when delegate_task is available or when orchestrated (route per `{cli} next`: user's --reviewer, else BS_REVIEWER, else HOST_PROVIDER; unreachable -> PENDING_REVIEW).
 
 ## execute-inline
 

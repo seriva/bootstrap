@@ -1,7 +1,9 @@
-"""bs role resolve routing, and the CLI contract: every non-zero exit ends in a `next:` line, never a traceback."""
+"""bs role resolve routing, models.env role settings, bs models, and the CLI contract: every non-zero exit ends in a
+`next:` line, never a traceback."""
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import unittest
@@ -9,54 +11,44 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from support import BsTestCase  # noqa: E402
 
-SONNET, OPUS, FABLE = "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"
-HYDROGEN, NEON = "gemini-4-hydrogen", "gemini-4-neon"
-QWEN = "strata/qwen4-35b-a3b-gsq-rco-iq3_xxs"
+SONNET, OPUS, HYDROGEN = "claude-sonnet-5-5", "claude-opus-5-5", "gemini-4-hydrogen"
+QWEN, SWIFT = "strata/qwen4-iq3", "strata/swift-qwen4-iq3"
 
-# (args, expected KEY=value fields). Model names are the defaults in workflows/shared/models.env.
+# (args, expected KEY=value fields), with no models.env: every role runs on the host unless a flag says otherwise.
 ROUTES = [
     (("--host", "claude", "--host-model", SONNET, "--role", "implementer", "--reachable", "claude,agy"),
      {"PROVIDER": "claude", "VIA": "delegate_task", "MODEL": SONNET, "EFFORT": "medium", "ON_UNAVAILABLE": "stop", "NOTE": "none"}),
+    # No --host-model: dispatch without a model (the provider's default).
     (("--host", "claude", "--role", "phase-implementer", "--reachable", "claude"),
-     {"MODEL": SONNET, "EFFORT": "medium"}),
-    (("--host", "claude", "--host-model", SONNET, "--role", "fixer", "--reachable", "claude,agy"),
-     {"VIA": "delegate_task", "MODEL": OPUS, "EFFORT": "high", "ON_UNAVAILABLE": f"fallback:delegate_task:{SONNET}"}),
-    (("--host", "claude", "--host-model", OPUS, "--role", "fixer", "--reachable", "claude"),
-     {"MODEL": OPUS, "EFFORT": "high", "ON_UNAVAILABLE": "stop", "NOTE": "none"}),
-    (("--host", "claude", "--host-model", SONNET, "--role", "fixer", "--implementer-model", FABLE, "--has-delegate"),
-     {"VIA": "delegate_task", "MODEL": FABLE, "ON_UNAVAILABLE": "stop"}),
-    (("--host", "agy", "--host-model", HYDROGEN, "--role", "fixer", "--reachable", "agy,claude"),
-     {"VIA": "delegate_task", "MODEL": NEON, "EFFORT": "high", "ON_UNAVAILABLE": f"fallback:delegate_task:{HYDROGEN}"}),
-    (("--host", "agy", "--host-model", NEON, "--role", "fixer", "--reachable", "agy"),
-     {"MODEL": NEON, "ON_UNAVAILABLE": "stop", "NOTE": "none"}),
-    (("--host", "claude", "--role", "reviewer", "--pairing", "--reachable", "claude,agy"),
-     {"PROVIDER": "agy", "VIA": "delegate_task", "MODEL": HYDROGEN, "EFFORT": "high", "ON_UNAVAILABLE": "pending-review"}),
-    (("--host", "agy", "--role", "reviewer", "--pairing", "--reachable", "claude,agy"),
-     {"PROVIDER": "claude", "MODEL": SONNET}),
-    (("--host", "claude", "--host-model", SONNET, "--role", "reviewer", "--pairing", "--reachable", "claude"),
-     {"PROVIDER": "claude", "VIA": "delegate_task"}),
+     {"PROVIDER": "claude", "MODEL": "none", "EFFORT": "medium"}),
+    (("--host", "claude", "--host-model", SONNET, "--role", "fixer", "--reachable", "claude"),
+     {"PROVIDER": "claude", "MODEL": SONNET, "EFFORT": "high", "ON_UNAVAILABLE": "stop"}),
+    (("--host", "claude", "--host-model", SONNET, "--role", "reviewer", "--reachable", "claude"),
+     {"PROVIDER": "claude", "MODEL": SONNET, "EFFORT": "high", "ON_UNAVAILABLE": "pending-review"}),
+    # Flags take <provider>[:<model>]; "host" is the host tool; a model may contain ":".
+    (("--host", "claude", "--host-model", SONNET, "--role", "reviewer", "--reviewer", "agy", "--reachable", "claude,agy"),
+     {"PROVIDER": "agy", "MODEL": "none"}),
+    (("--host", "claude", "--role", "reviewer", "--reviewer", f"agy:{HYDROGEN}", "--reachable", "claude,agy"),
+     {"PROVIDER": "agy", "MODEL": HYDROGEN}),
+    (("--host", "claude", "--host-model", SONNET, "--role", "reviewer", "--reviewer", f"host:{OPUS}", "--reachable", "claude"),
+     {"PROVIDER": "claude", "MODEL": OPUS}),
+    (("--host", "pi", "--role", "reviewer", "--reviewer", "pi:ollama/qwen:7b", "--reachable", "pi"),
+     {"PROVIDER": "pi", "MODEL": "ollama/qwen:7b"}),
+    # The fixer runs the implementer's route unless it has its own.
+    (("--host", "claude", "--role", "fixer", "--implementer", "codex:gpt-6.1-terra", "--reachable", "codex"),
+     {"PROVIDER": "codex", "MODEL": "gpt-6.1-terra", "EFFORT": "high"}),
+    (("--host", "claude", "--role", "fixer", "--implementer", "codex:gpt-6.1-terra", "--fixer", f"claude:{OPUS}", "--reachable", "claude,codex"),
+     {"PROVIDER": "claude", "MODEL": OPUS}),
+    # Outside T3 Code an orchestrated review waits for one.
     (("--host", "claude", "--role", "reviewer"),
      {"VIA": "pending-review", "MODEL": "none"}),
-    (("--host", "claude", "--role", "fixer", "--implementer", "codex", "--reachable", "codex"),
-     {"PROVIDER": "codex", "MODEL": "gpt-6.2-sol", "ON_UNAVAILABLE": "fallback:delegate_task:gpt-6.1-terra"}),
     # T3 Code raw provider names in --reachable normalize to claude / agy / codex.
-    (("--host", "claude", "--host-model", SONNET, "--role", "reviewer", "--pairing", "--reachable", "claudeAgent,antigravity"),
-     {"PROVIDER": "agy"}),
-    (("--host", "claude", "--host-model", SONNET, "--role", "fixer", "--reachable", "claudeAgent,antigravity"),
-     {"PROVIDER": "claude", "EFFORT": "high"}),
-    (("--host", "claude", "--role", "reviewer", "--pairing", "--reachable", "claudeAgent,openai"),
-     {"PROVIDER": "codex"}),
-    # Pi as a first-class host provider.
+    (("--host", "claude", "--role", "reviewer", "--reviewer", "agy", "--reachable", "claudeAgent,antigravity"),
+     {"PROVIDER": "agy", "VIA": "delegate_task"}),
+    (("--host", "claude", "--role", "reviewer", "--reviewer", "codex", "--reachable", "claudeAgent,openai"),
+     {"PROVIDER": "codex", "VIA": "delegate_task"}),
     (("--host", "pi", "--host-model", QWEN, "--role", "implementer", "--reachable", "pi"),
      {"PROVIDER": "pi", "VIA": "delegate_task", "MODEL": QWEN, "EFFORT": "medium", "ON_UNAVAILABLE": "stop", "NOTE": "none"}),
-    (("--host", "pi", "--role", "phase-implementer", "--reachable", "pi"),
-     {"MODEL": QWEN}),
-    (("--host", "pi", "--host-model", QWEN, "--role", "fixer", "--reachable", "pi"),
-     {"MODEL": QWEN, "EFFORT": "high", "ON_UNAVAILABLE": "stop", "NOTE": "none"}),
-    (("--host", "claude", "--role", "reviewer", "--pairing", "--reachable", "claude,pi"),
-     {"PROVIDER": "pi", "MODEL": QWEN}),
-    (("--host", "pi", "--role", "reviewer", "--pairing", "--reachable", "pi,claude"),
-     {"PROVIDER": "claude"}),
 ]
 
 # (args, exit code, text in the next: line)
@@ -65,6 +57,7 @@ REFUSALS = [
     (("--host", "claude", "--role", "reviewer", "--reviewer", "agy"), 3, "delegate_task"),
     (("--host", "claude", "--role", "reviewer", "--reviewer", "agy", "--reachable", "claude"), 3, "unavailable via delegate_task"),
     (("--host", "pi", "--role", "reviewer", "--reviewer", "pi", "--reachable", "claude"), 3, "unavailable via delegate_task"),
+    (("--host", "claude", "--role", "implementer", "--implementer", "gpt:x", "--reachable", "claude"), 2, "fix --implementer"),
     (("--host", "bogus", "--role", "fixer"), 2, "fix the call"),
 ]
 
@@ -80,11 +73,6 @@ class RoleResolveTests(BsTestCase):
                 self.assertCode(res, 0)
                 self.assertEqual({k: res.field(k) for k in want}, want)
 
-    def test_notes(self) -> None:
-        res = self.resolve("--host", "claude", "--host-model", SONNET, "--role", "reviewer", "--pairing", "--reachable", "claude")
-        self.assertIn("no other provider reachable", res.field("NOTE"))
-        self.assertIn("delegate_task", self.resolve("--host", "claude", "--role", "reviewer").field("NOTE"))
-
     def test_refusals(self) -> None:
         for args, code, text in REFUSALS:
             with self.subTest(args=" ".join(args)):
@@ -92,10 +80,95 @@ class RoleResolveTests(BsTestCase):
                 self.assertCode(res, code)
                 self.assertNext(res, text)
 
-    def test_empty_fix_model_disables_escalation(self) -> None:
-        models = self.write(os.path.join(self.sandbox, "models.env"), 'BS_FIX_MODEL_CLAUDE=""\n')
-        res = self.resolve("--host", "claude", "--host-model", SONNET, "--role", "fixer", "--reachable", "claude", env={"BS_MODELS_ENV": models})
-        self.assertEqual({k: res.field(k) for k in ("MODEL", "ON_UNAVAILABLE", "NOTE")}, {"MODEL": SONNET, "ON_UNAVAILABLE": "stop", "NOTE": "none"})
+
+PI_ROLES = f'BS_IMPLEMENTER="pi:{QWEN}"\nBS_REVIEWER="pi:{SWIFT}"\n'
+
+# (user models.env, args, expected fields)
+SETTING_ROUTES = [
+    # A role setting beats the host's current model; an unset fixer follows the implementer.
+    (PI_ROLES, ("--host", "pi", "--host-model", "strata/other", "--role", "implementer", "--reachable", "pi"),
+     {"PROVIDER": "pi", "MODEL": QWEN, "ON_UNAVAILABLE": "stop"}),
+    (PI_ROLES, ("--host", "pi", "--role", "reviewer", "--reachable", "pi"),
+     {"PROVIDER": "pi", "MODEL": SWIFT, "EFFORT": "high", "ON_UNAVAILABLE": "pending-review"}),
+    (PI_ROLES, ("--host", "pi", "--role", "fixer", "--reachable", "pi"),
+     {"PROVIDER": "pi", "MODEL": QWEN, "EFFORT": "high"}),
+    (PI_ROLES + f'BS_FIXER="claude:{OPUS}"\n', ("--host", "pi", "--role", "fixer", "--reachable", "pi,claude"),
+     {"PROVIDER": "claude", "MODEL": OPUS, "ON_UNAVAILABLE": "stop"}),
+    # Flags beat settings.
+    (PI_ROLES, ("--host", "pi", "--role", "reviewer", "--reviewer", "pi:strata/other", "--reachable", "pi"),
+     {"MODEL": "strata/other"}),
+    # "host" without a model runs the host's current model.
+    ('BS_REVIEWER="host"\n', ("--host", "pi", "--host-model", QWEN, "--role", "reviewer", "--reachable", "pi"),
+     {"PROVIDER": "pi", "MODEL": QWEN}),
+    # A reviewer from models.env that is unreachable pauses the run for review instead of failing it.
+    (f'BS_REVIEWER="claude:{OPUS}"\n', ("--host", "pi", "--role", "reviewer", "--reachable", "pi"),
+     {"PROVIDER": "claude", "VIA": "pending-review", "NOTE": "claude (BS_REVIEWER) is not reachable via delegate_task; report PENDING_REVIEW"}),
+]
+
+# (user models.env, args, exit code, text in the next: line)
+SETTING_REFUSALS = [
+    (f'BS_IMPLEMENTER="claude:{OPUS}"\n', ("--host", "pi", "--role", "implementer", "--reachable", "pi"), 3, "change BS_IMPLEMENTER"),
+    (f'BS_IMPLEMENTER="claude:{OPUS}"\n', ("--host", "pi", "--role", "fixer", "--reachable", "pi"), 3, "change BS_IMPLEMENTER"),
+    ('BS_REVIEWER="gpt:x"\n', ("--host", "pi", "--role", "reviewer", "--reachable", "pi"), 2, "fix BS_REVIEWER"),
+]
+
+
+class ModelSettingsTests(BsTestCase):
+    def user_models(self, content: str) -> None:
+        self.write(os.path.join(self.env["XDG_CONFIG_HOME"], "bootstrap", "models.env"), content)
+
+    def test_setting_routes(self) -> None:
+        for content, args, want in SETTING_ROUTES:
+            with self.subTest(models=content, args=" ".join(args)):
+                self.user_models(content)
+                res = self.run_bs(self.sandbox, "role", "resolve", *args, check_tree=False)
+                self.assertCode(res, 0)
+                self.assertEqual({k: res.field(k) for k in want}, want)
+
+    def test_setting_refusals(self) -> None:
+        for content, args, code, text in SETTING_REFUSALS:
+            with self.subTest(models=content, args=" ".join(args)):
+                self.user_models(content)
+                res = self.run_bs(self.sandbox, "role", "resolve", *args, check_tree=False)
+                self.assertCode(res, code)
+                self.assertNext(res, text)
+
+    def models(self, *args: str, home: str = "") -> dict:
+        res = self.run_bs(self.sandbox, "--json", "models", *args, env={"HOME": home} if home else None, check_tree=False)
+        self.assertCode(res, 0)
+        return json.loads(res.out)
+
+    def test_models_report(self) -> None:
+        self.user_models(PI_ROLES + 'BS_FIXER="pi:strata/missing"\nBS_MODEL_PI="old-style"\n')
+        home = self.mkdtemp("home.")
+        self.write(os.path.join(home, ".pi", "agent", "models.json"),
+                   json.dumps({"providers": {"strata": {"models": [{"id": "qwen4-iq3"}, {"id": "swift-qwen4-iq3"}]}}}))
+        report = self.models("--host", "pi", "--reachable", "pi", home=home)
+        self.assertEqual(report["settings"], {"BS_IMPLEMENTER": f"pi:{QWEN}", "BS_REVIEWER": f"pi:{SWIFT}", "BS_FIXER": "pi:strata/missing"})
+        self.assertEqual({r: (v["PROVIDER"], v["MODEL"], v["FROM"]) for r, v in report["routes"].items()}, {
+            "implementer": ("pi", QWEN, "BS_IMPLEMENTER"), "reviewer": ("pi", SWIFT, "BS_REVIEWER"), "fixer": ("pi", "strata/missing", "BS_FIXER"),
+        })
+        warnings = report["warnings"]
+        self.assertEqual(len(warnings), 2, warnings)
+        self.assertIn("BS_MODEL_PI is no longer read", warnings[0])
+        self.assertIn('BS_FIXER "pi:strata/missing": Pi provider "strata" has no model "missing"', warnings[1])
+
+        text = self.run_bs(self.sandbox, "models", check_tree=False)
+        self.assertCode(text, 0)
+        self.assertIn("Pass --host <provider>", text.out)
+        self.assertIn(f"BS_REVIEWER     pi:{SWIFT}", text.out)
+
+    def test_models_warns_when_the_reviewer_reviews_its_own_route(self) -> None:
+        for content, writers in (
+            ("", ["implementer", "fixer"]),
+            (PI_ROLES, []),
+            (PI_ROLES + f'BS_FIXER="pi:{SWIFT}"\n', ["fixer"]),
+        ):
+            with self.subTest(models=content):
+                self.user_models(content)
+                warnings = self.models("--host", "pi", "--host-model", QWEN)["warnings"]
+                flagged = [w.split(" both run")[0].removeprefix("reviewer and ") for w in warnings if " both run " in w]
+                self.assertEqual(flagged, writers)
 
 
 class NextLineContractTests(BsTestCase):
@@ -103,7 +176,7 @@ class NextLineContractTests(BsTestCase):
     stderr with `next: <action>` whenever it exits non-zero. bs gate run passes a wrapped command's exit code
     through, so only its usage error counts."""
 
-    COMMANDS = ("tree", "branch", "commit", "plan", "review", "pr", "worktree", "diff", "role", "verify", "gate", "schema", "next", "prompt", "init", "sync", "install")
+    COMMANDS = ("tree", "branch", "commit", "plan", "review", "pr", "worktree", "diff", "role", "models", "verify", "gate", "schema", "next", "prompt", "init", "sync", "install")
 
     def run_contract(self, cwd: str, label: str, *args: str, must_fail: bool) -> None:
         res = self.run_bs(cwd, *args, env={"GIT_CEILING_DIRECTORIES": self.sandbox}, check_tree=False)

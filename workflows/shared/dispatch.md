@@ -11,13 +11,13 @@ Providers: `claude`, `agy`, `codex`, `pi`, or `host` (= `HOST_PROVIDER`).
 - **`HOST_PROVIDER`**: the provider of the orchestrating T3 Code thread (`agy`, `claude`, `codex`, `pi`, else `host`). Unsure → ask.
 - **Orchestrator reachability**: call `orchestrator_capabilities` once per run and pass all available providers as `--reachable <csv>` (including `HOST_PROVIDER` when listed). No `delegate_task` → omit `--reachable` (`role resolve` / `next` reports `PENDING_REVIEW` for orchestrated reviews, stops `/bs-run loop`/`/bs-run exec`; standalone `/bs-review` runs inline).
 - **Resolve every role separately via `"{{BS_CLI}}" next` (or `"{{BS_CLI}}" role resolve --host "$HOST_PROVIDER" ...`)** — never reuse one role's output for another or evaluate routing rules by hand:
-  - **Forward role/model flags (`--pairing`, `--implementer`, `--reviewer`, `--implementer-model`, `--reviewer-model`) ONLY if the user passed them.** Never add `--pairing` or pick another provider yourself: a fresh `delegate_task` child thread on `HOST_PROVIDER` already satisfies `NO SELF-REVIEW`.
+  - **Forward role flags (`--implementer`, `--reviewer`, `--fixer`, each `<provider>[:<model>]`) ONLY if the user passed them.** Never pick a provider or model yourself: the user's models.env sets the rest, and a fresh `delegate_task` child thread on `HOST_PROVIDER` already satisfies `NO SELF-REVIEW`.
   - Prints `PROVIDER`, `VIA`, `MODEL`, `EFFORT`, `ON_UNAVAILABLE`, `NOTE`. `NOTE` is not `none` → say it in chat.
 - **Execute per `VIA`**:
-  - `delegate_task`: print the **Verify** → Notify line, then dispatch a fresh child thread via `delegate_task` with `PROVIDER`, `MODEL`, `EFFORT` (when supported), `isolation="shared"` (never `"worktree"`), and `mode="wait"` (never reuse an earlier round's thread).
+  - `delegate_task`: print the **Verify** → Notify line, then dispatch a fresh child thread via `delegate_task` with `PROVIDER`, `MODEL` (omit when `none`), `EFFORT` (when supported), `isolation="shared"` (never `"worktree"`), and `mode="wait"` (never reuse an earlier round's thread).
     - `mode="wait"` timing out (~45 s) while the child runs is normal: wait for its completion notification. Never re-dispatch, poll, or pass a delegate id to `t3_background_wait`.
   - `pending-review`: report `PENDING_REVIEW`.
-- **Rejected or unavailable model/provider**: never substitute silently; follow `ON_UNAVAILABLE` (`fallback:delegate_task:<model>` notes in chat and retries with `<model>`; `stop` stops and reports; `pending-review` reports `PENDING_REVIEW`).
+- **Rejected or unavailable model/provider**: never substitute silently; follow `ON_UNAVAILABLE` (`stop` stops and reports; `pending-review` reports `PENDING_REVIEW`).
 
 ### Verify
 1. **Notify**: before dispatching, print `> 🤖 **Dispatching <Role>** to <provider> (<model>). Waiting for completion...` and note the time (`date +%s`). For writers (`Implementer`, `Defect Fixer`), also note `PRE_WORK_SHA="$(git rev-parse HEAD)"`.

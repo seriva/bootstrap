@@ -15,7 +15,7 @@ Invoking `/bs-review` audits a diff using `/bs-probe` (`{{BS_PROBE_SKILL}}`) and
 Driven by the `review` flow (`flows/review/workflow.json`) via `"{{BS_CLI}}" next --workflow review` (using `"{{BS_CLI}}" tree hash`, `"{{BS_CLI}}" diff target [<target>]`, and `"{{BS_CLI}}" diff cleanup`):
 
 1. **Setup**: resolve `$TARGET_REPO` and read `AGENTS.md` (**Target** (conventions-core)). Record `"{{BS_CLI}}" tree hash`.
-2. **Drive `review` State**: run `"{{BS_CLI}}" next --workflow review --host "$HOST_PROVIDER" --reachable "$REACHABLE"` (add `--fact standalone=true` when invoked standalone, `--target "<t>"` if given, plus `--host-model`, `--pairing`, `--reviewer`, `--reviewer-model`, `--plan`), obey every emitted `RULE`, and execute `ACTION`:
+2. **Drive `review` State**: run `"{{BS_CLI}}" next --workflow review --host "$HOST_PROVIDER" --reachable "$REACHABLE"` (add `--fact standalone=true` when invoked standalone, `--target "<t>"` if given, plus `--host-model`, `--reviewer`, `--plan`), obey every emitted `RULE`, and execute `ACTION`:
    - `run_inline` → read `{{BS_ROLE_REVIEWER}}` and run it inline with `/bs-probe` (`{{BS_PROBE_SKILL}}`) on `<DIFF>` and `<BASE>` in `<WORKDIR>` (`UNTRACKED` in full; `PLAN_FILE: none` unless passed).
    - `dispatch` → route per **Dispatch** (dispatch), run `NEXT_CMD` (`"{{BS_CLI}}" prompt reviewer ...`), and dispatch via `delegate_task`.
 3. **Cleanup, Echo & Return**:

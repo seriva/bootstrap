@@ -21,11 +21,9 @@ Options:
   --host-model <model>       Active session model
   --reachable <csv>          Providers reachable via delegate_task (implies --has-delegate)
   --has-delegate             delegate_task is available
-  --pairing                  Enable cross-provider pairing
-  --implementer <provider>   Explicit implementer provider
-  --reviewer <provider>      Explicit reviewer provider
-  --implementer-model <m>    Explicit implementer model
-  --reviewer-model <m>       Explicit reviewer model
+  --implementer <route>      Implementer route, <provider>[:<model>] (beats BS_IMPLEMENTER in models.env)
+  --reviewer <route>         Reviewer route (beats BS_REVIEWER)
+  --fixer <route>            Defect fixer route (beats BS_FIXER; default: the implementer's)
   --branch <name>            Working branch for git/pr facts (default: current branch)
   --base <branch>            Base branch for git/pr facts (default: PR base or origin default)
   --since <rev>              Starting commit for git commits_ahead count
@@ -141,11 +139,9 @@ def evaluate_workflow(
                 host=opts.get("host", ""),
                 role=role_for_route,
                 host_model=opts.get("host_model", ""),
-                pairing=bool(opts.get("pairing")),
-                implementer_flag=opts.get("implementer", ""),
-                reviewer_flag=opts.get("reviewer", ""),
-                implementer_model=opts.get("implementer_model", ""),
-                reviewer_model=opts.get("reviewer_model", ""),
+                implementer=opts.get("implementer", "") or "",
+                reviewer=opts.get("reviewer", "") or "",
+                fixer=opts.get("fixer", "") or "",
                 has_delegate=bool(opts.get("has_delegate")),
                 reachable_csv=opts.get("reachable", ""),
             )
@@ -214,8 +210,7 @@ def cmd_next(args: list[str], json_mode: bool = False) -> int:
         "--reachable": "reachable",
         "--implementer": "implementer",
         "--reviewer": "reviewer",
-        "--implementer-model": "implementer_model",
-        "--reviewer-model": "reviewer_model",
+        "--fixer": "fixer",
         "--branch": "branch",
         "--base": "base",
         "--since": "since",
@@ -225,7 +220,6 @@ def cmd_next(args: list[str], json_mode: bool = False) -> int:
     }
     bool_flags = {
         "--has-delegate": "has_delegate",
-        "--pairing": "pairing",
     }
 
     parser = BsParser(_NEXT_USAGE, _NEXT_USAGE_ACT)

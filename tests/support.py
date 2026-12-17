@@ -199,6 +199,8 @@ class BsTestCase(unittest.TestCase):
             PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
             FAKE_GH=self.fake,
             XDG_STATE_HOME=os.path.join(self.sandbox, "state"),
+            # bs reads the user's models.env on every run; keep the real one out of the tests.
+            XDG_CONFIG_HOME=os.path.join(self.sandbox, "config"),
             BS_PR_CI_POLL_INTERVAL="0",
             BS_PR_CI_POLL_LIMIT="3",
         )

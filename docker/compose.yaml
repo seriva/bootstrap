@@ -51,6 +51,8 @@ services:
       - pi-auth:/home/coder/.pi
       # Persist GitHub CLI credentials
       - gh-config:/home/coder/.config/gh
+      # Persist bootstrap settings (models.env: which model each workflow role runs)
+      - bootstrap-config:/home/coder/.config/bootstrap
       # Persist SSH keys & known_hosts
       - ssh-keys:/home/coder/.ssh
     shm_size: 1gb
@@ -66,5 +68,6 @@ volumes:
   codex-auth:
   pi-auth:
   gh-config:
+  bootstrap-config:
   ssh-keys:
 

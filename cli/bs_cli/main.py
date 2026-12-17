@@ -12,7 +12,7 @@ from bs_cli.plan import cmd_plan
 from bs_cli.pr import cmd_pr
 from bs_cli.prompts import cmd_prompt
 from bs_cli.review import cmd_review
-from bs_cli.roles import cmd_role
+from bs_cli.roles import cmd_models, cmd_role
 from bs_cli.scaffold import cmd_init, cmd_sync
 from bs_cli.schema import cmd_schema
 from bs_cli.util import BsError
@@ -38,6 +38,7 @@ Domains:
   verify   verify commits ... | mark-gated --branch <branch>
   gate     gate run [-- <cmd...> | -c "<cmd>"]
   role     role resolve --host <p> --role <r> [options]
+  models   models [--host <p>] [options]: show model settings and the model each role resolves to
 On a non-zero exit, the last stderr line is "next: <action>" for the caller."""
 
 _ROOT_NEXT = "fix the call (run `bs --help` for domains and subcommands), then retry"
@@ -51,6 +52,7 @@ _DISPATCH = {
     "verify": cmd_verify,
     "gate": cmd_gate,
     "role": cmd_role,
+    "models": cmd_models,
     "plan": cmd_plan,
     "pr": cmd_pr,
     "review": cmd_review,

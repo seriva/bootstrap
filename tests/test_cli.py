@@ -417,8 +417,8 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         r = self._bs("--json", "next", "--workflow", "loop", "--base", "main", "--host", "claude")
         self.assertEqual(json.loads(r.stdout)["STATE"], "pending_review")
 
-        # PR in-review with pairing -> pass1_review routed to agy
-        r = self._bs("--json", "next", "--workflow", "loop", "--base", "main", "--host", "claude", "--pairing", "--reachable", "claude,agy")
+        # PR in-review with --reviewer agy -> pass1_review routed to agy
+        r = self._bs("--json", "next", "--workflow", "loop", "--base", "main", "--host", "claude", "--reviewer", "agy", "--reachable", "claude,agy")
         d = json.loads(r.stdout)
         self.assertEqual(d["STATE"], "pass1_review")
         self.assertEqual(d["VERIFY"], "readonly")
@@ -746,7 +746,7 @@ class WorkflowEngineAndPromptTests(BsTestCase):
 
         # Mark gated -> pass1_review (readonly)
         self.assertEqual(self._bs("verify", "mark-gated", "--branch", "feat/local-only").returncode, 0)
-        r3 = json.loads(self._bs("--json", "next", "--workflow", "local-loop", "--base", "main", "--host", "claude", "--reachable", "claude,agy", "--pairing").stdout)
+        r3 = json.loads(self._bs("--json", "next", "--workflow", "local-loop", "--base", "main", "--host", "claude", "--reachable", "claude,agy", "--reviewer", "agy").stdout)
         self.assertEqual(r3["STATE"], "pass1_review")
         self.assertEqual(r3["VERIFY"], "readonly")
         self.assertEqual(r3["PROVIDER"], "agy")
@@ -941,7 +941,7 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         )
         self.assertIn("pull/1", pr_res.stdout)
 
-        s4 = json.loads(self._bs("--json", "next", "--workflow", "loop", "--host", "claude", "--reachable", "claude,agy", "--pairing").stdout)
+        s4 = json.loads(self._bs("--json", "next", "--workflow", "loop", "--host", "claude", "--reachable", "claude,agy", "--reviewer", "agy").stdout)
         self.assertEqual(s4["STATE"], "pass1_review")
         self.assertEqual(s4["PROVIDER"], "agy")
 

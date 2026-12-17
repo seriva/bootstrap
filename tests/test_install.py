@@ -67,8 +67,8 @@ class InstallTests(BsTestCase):
         if path:
             env["PATH"] = path
         if seed:
-            # A local model override: replaces the chosen defaults, leaves the others alone, empty disables fix escalation.
-            self.write(f"{home}/.config/bootstrap/models.env", 'BS_MODEL_CODEX="override-model"\nBS_FIX_MODEL_AGY="override-fix"\nBS_FIX_MODEL_CODEX=""\n')
+            # The user's own role settings, read by the installed bs on every run.
+            self.write(f"{home}/.config/bootstrap/models.env", 'BS_IMPLEMENTER="codex:override-model"\nBS_FIXER="agy:override-fix"\n')
             # Leftovers of an earlier install next to the user's own entries.
             for d in (".claude/skills/bs-dropped", ".claude/skills/own-skill", ".pi/agent/skills/bs-dropped", ".local/share/bootstrap/flows/stale-flow"):
                 os.makedirs(f"{home}/{d}")
@@ -76,6 +76,7 @@ class InstallTests(BsTestCase):
                 ".pi/agent/prompts/bs-dropped.md", ".pi/agent/prompts/own.md",
                 ".local/share/bootstrap/stale-doc.md", ".local/share/bootstrap/cli/bs_cli/stale.py",
                 ".local/share/bootstrap/roles/role-stale.md", ".local/share/bootstrap/flows/stale-flow/workflow.json",
+                ".local/share/bootstrap/cli/models.env",
             ):
                 self.write(f"{home}/{f}", "")
         cmd = argv0 + ["install"] if argv0 else [os.path.join(REPO_DIR, "install.sh")]
@@ -96,6 +97,7 @@ class InstallTests(BsTestCase):
         for rel in (
             ".claude/skills/bs-dropped", ".pi/agent/prompts/bs-dropped.md", ".pi/agent/skills/bs-dropped", ".local/share/bootstrap/stale-doc.md",
             ".local/share/bootstrap/cli/bs_cli/stale.py", ".local/share/bootstrap/roles/role-stale.md", ".local/share/bootstrap/flows/stale-flow",
+            ".local/share/bootstrap/cli/models.env",
         ):
             self.assertFalse(os.path.lexists(os.path.join(self.home, rel)), rel)
         for rel in (".claude/skills/own-skill", ".pi/agent/prompts/own.md"):
@@ -135,24 +137,20 @@ class InstallTests(BsTestCase):
         self.assertEqual(paths["skills"], paths["hosts"]["claude"])
 
     def test_models_and_installed_cli(self) -> None:
-        models = self.installed("cli", "models.env")
-        defaults: dict[str, str] = {}
-        for line in self.read(os.path.join(WORKFLOWS, "shared", "models.env")).splitlines():
-            m = re.match(r'^(BS_\w+)="(.*)"$', line)
-            if m:
-                defaults[m.group(1)] = m.group(2)
-        self.assertIn('BS_MODEL_CODEX="override-model"', models)
-        self.assertIn('BS_FIX_MODEL_AGY="override-fix"', models)
-        self.assertIn('BS_FIX_MODEL_CODEX="none"', models, "empty fix model renders as none")
-        self.assertIn(f'BS_MODEL_CLAUDE="{defaults["BS_MODEL_CLAUDE"]}"', models)
-        self.assertIn(f'BS_FIX_MODEL_CLAUDE="{defaults["BS_FIX_MODEL_CLAUDE"]}"', models)
-
         bs = os.path.join(self.share, "cli", "bs")
-        self.assertEqual(subprocess.run([bs, "schema", "--validate"], env=self.env, capture_output=True).returncode, 0)
-        out = subprocess.run([bs, "role", "resolve", "--host", "agy", "--host-model", "gemini-4-hydrogen", "--role", "fixer", "--reachable", "agy"], env=self.env, text=True, capture_output=True).stdout
-        self.assertIn("MODEL=override-fix", out.splitlines())
-        out = subprocess.run([bs, "role", "resolve", "--host", "claude", "--role", "fixer", "--implementer", "codex", "--reachable", "codex"], env=self.env, text=True, capture_output=True).stdout
-        self.assertIn("MODEL=override-model", out.splitlines(), "disabled fix model keeps the normal one")
+        env = {**self.env, "XDG_CONFIG_HOME": f"{self.home}/.config"}
+
+        def resolve(*args: str) -> list[str]:
+            return subprocess.run([bs, "role", "resolve", *args], env=env, text=True, capture_output=True).stdout.splitlines()
+
+        self.assertEqual(subprocess.run([bs, "schema", "--validate"], env=env, capture_output=True).returncode, 0)
+        self.assertIn("MODEL=override-model", resolve("--host", "claude", "--role", "implementer", "--reachable", "codex"))
+        self.assertIn("MODEL=override-fix", resolve("--host", "claude", "--role", "fixer", "--reachable", "agy"))
+        # A changed user file applies on the next run, without reinstalling.
+        config = self.mkdtemp("config.")
+        self.write(os.path.join(config, "bootstrap", "models.env"), 'BS_IMPLEMENTER="codex:edited-model"\n')
+        env["XDG_CONFIG_HOME"] = config
+        self.assertIn("MODEL=edited-model", resolve("--host", "claude", "--role", "implementer", "--reachable", "codex"))
 
     def test_installed_init_and_sync_use_installed_scaffold(self) -> None:
         bs = os.path.join(self.share, "cli", "bs")

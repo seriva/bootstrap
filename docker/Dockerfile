@@ -55,7 +55,7 @@ COPY --chmod=755 docker/t3-pair /usr/local/bin/t3-pair
 COPY --chmod=755 docker/upgrade.sh /usr/local/bin/agent-upgrade
 COPY --chmod=755 docker/entrypoint.sh /home/coder/entrypoint.sh
 
-# Copy the bs CLI, workflows (skills, flows, roles, shared docs, default models), scaffold & installer so they are pre-baked into the image
+# Copy the bs CLI, workflows (skills, flows, roles, shared docs), scaffold & installer so they are pre-baked into the image
 RUN mkdir -p /opt/bootstrap
 COPY cli /opt/bootstrap/cli
 COPY workflows /opt/bootstrap/workflows

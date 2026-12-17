@@ -7,7 +7,8 @@ import os
 import shutil
 from typing import Any, Callable
 
-from bs_cli.util import CLI_DIR, PROVIDERS, BsError, BsParser, _parse_env_file, load_paths, print_json
+from bs_cli.roles import model_warnings
+from bs_cli.util import CLI_DIR, BsError, BsParser, load_models, load_paths, print_json, user_models_env
 
 _USAGE = """\
 Usage: bs install [--source <bootstrap-repo>]
@@ -67,7 +68,6 @@ class _Installer:
         self.src = os.path.join(source, "workflows")
         self.source = source
         self.share = os.path.join(_xdg("XDG_DATA_HOME", ".local", "share"), "bootstrap")
-        self.config = os.path.join(_xdg("XDG_CONFIG_HOME", ".config"), "bootstrap")
         self.cli_dest = os.path.join(self.share, "cli")
         self.cli_bin = os.path.join(self.cli_dest, "bs")
         self.skills = sorted(
@@ -156,13 +156,14 @@ class _Installer:
             if os.path.isdir(os.path.join(flows_dest, name)) and name not in flows:
                 self.remove(os.path.join(flows_dest, name))
 
-    def install_docs(self, models: dict[str, str]) -> None:
+    def install_docs(self) -> None:
         self.mirror(os.path.join(self.src, "roles"), os.path.join(self.share, "roles"), self.render, ".md")
         # The share dir holds only what this installer puts there, so stale top-level docs go too.
         self.mirror(os.path.join(self.src, "shared"), self.share, self.render, ".md")
-        lines = [f'BS_MODEL_{p.upper()}="{models.get(f"BS_MODEL_{p.upper()}", "")}"' for p in PROVIDERS]
-        lines += [f'BS_FIX_MODEL_{p.upper()}="{models.get(f"BS_FIX_MODEL_{p.upper()}") or "none"}"' for p in PROVIDERS]
-        _write(os.path.join(self.cli_dest, "models.env"), "\n".join(lines) + "\n")
+        # Models come only from the user's own models.env, read on every run; an earlier install left defaults here.
+        stale_models = os.path.join(self.cli_dest, "models.env")
+        if os.path.exists(stale_models):
+            self.remove(stale_models)
 
     def install_scaffold(self) -> None:
         dest = os.path.join(self.share, "scaffold")
@@ -248,14 +249,10 @@ class _Installer:
         _write(os.path.join(self.cli_dest, "paths.json"), json.dumps(payload, indent=2) + "\n")
 
     def run(self) -> dict[str, Any]:
-        models: dict[str, str] = {}
-        _parse_env_file(os.path.join(self.src, "shared", "models.env"), models)
-        override = os.path.join(self.config, "models.env")
-        if os.path.isfile(override):
-            _parse_env_file(override, models)
+        models, _ = load_models()
         self.install_cli()
         self.install_flows()
-        self.install_docs(models)
+        self.install_docs()
         self.install_scaffold()
         self.link_bin()
         installed = self.install_skills()
@@ -268,7 +265,9 @@ class _Installer:
             "skills": installed,
             "removed": self.removed,
             "log": self.log,
-            "models": {k: models.get(k) or "none" for k in sorted(models) if k.startswith(("BS_MODEL_", "BS_FIX_MODEL_"))},
+            "models": {k: v for k, v in sorted(models.items()) if k.startswith("BS_")},
+            "models_file": user_models_env(),
+            "model_warnings": model_warnings(models),
         }
 
 
@@ -301,5 +300,8 @@ def cmd_install(args: list[str], json_mode: bool = False) -> int:
         print(f"  installed {path}")
     for path in result["removed"]:
         print(f"  removed stale {path}")
-    print("Models: " + ", ".join(f"{k}={v}" for k, v in result["models"].items()))
+    settings = ", ".join(f"{k}={v}" for k, v in result["models"].items()) or "none (every role runs on your current tool)"
+    print(f"Models: {settings} from {result['models_file']} (read on every run; `bs models --host <provider>` shows each role's route)")
+    for warning in result["model_warnings"]:
+        print(f"warning: {warning}")
     return 0

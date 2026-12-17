@@ -167,29 +167,35 @@ For everyday edits on your current branch with no clean-tree check or PR:
 /bs-review                    # Local commits + uncommitted changes
 /bs-review #42                # Pull request #42
 /bs-review main...feat/x      # Branch range
-/bs-review --pairing          # Review with a second provider/model
+/bs-review --reviewer claude  # Review with another provider
 ```
 `/bs-task` commits only when asked (and only its own files), and `/bs-review` warns without modifying anything if your tree changes during review.
 
-### Pairing different models
-You can split implementation and review across different providers so one model checks the other's work:
-
-```text
-/bs-run loop --pairing Fix race condition in session cleanup
-/bs-run loop --implementer=claude --reviewer=agy --reviewer-model=gemini-4-hydrogen Fix race condition in session cleanup
-/bs-run exec --auto --pairing plans/v1.8.0/auth-plan.md
-```
-
-`--pairing` keeps your current tool as implementer and picks the first other reachable provider (`claude`, `agy`, `codex`, then `pi`) as reviewer. Orchestrated runs (`/bs-run exec`, `/bs-run loop`, `/bs-run local-loop`, and T3 Code `/bs-review`) require **T3 Code (`delegate_task`)**. Outside T3 Code, use `/bs-plan`, `/bs-task`, standalone `/bs-review`, and `/bs-probe`.
-
-Default models and fix-escalation models live in `workflows/shared/models.env`. To override them locally, create `${XDG_CONFIG_HOME:-~/.config}/bootstrap/models.env` and re-run `bs install`:
+### Choosing models
+Each role (implementer, reviewer, defect fixer) runs on a route: a provider and, optionally, a model, written `<provider>:<model>` (provider is `claude`, `agy`, `codex`, `pi`, or `host` for your current tool). Set the routes you want in `${XDG_CONFIG_HOME:-~/.config}/bootstrap/models.env`. `bs` reads it on every run, so changes apply without reinstalling:
 
 ```sh
-BS_MODEL_AGY="<model-id>"     # also BS_MODEL_CLAUDE, BS_MODEL_CODEX, BS_MODEL_PI
-BS_FIX_MODEL_CLAUDE=""        # empty disables fix escalation (also _AGY, _CODEX, _PI)
+BS_IMPLEMENTER="pi:strata/qwen4-iq3"
+BS_REVIEWER="claude:claude-sonnet-5-5"     # a second opinion from another model family
+BS_FIXER="claude:claude-opus-5-5"          # unset: the implementer's route
 ```
 
-Explicitly requested providers or models never swap silently; if one is unavailable, the run stops and tells you.
+A role you leave unset runs on your current tool with its current model. A route without a model uses that provider's own default. To change a route for one run, pass the same form as a flag:
+
+```text
+/bs-run loop --reviewer agy:gemini-4-hydrogen Fix race condition in session cleanup
+/bs-review --reviewer claude:claude-sonnet-5-5
+```
+
+To check what each role will run and where that came from:
+
+```sh
+bs models --host pi                       # add --reachable claude,pi to match a run
+```
+
+It warns about settings `bs` no longer reads, Pi models missing from `~/.pi/agent/models.json`, and a reviewer that runs the same route as the implementer or fixer it reviews. Orchestrated runs (`/bs-run exec`, `/bs-run loop`, `/bs-run local-loop`, and T3 Code `/bs-review`) require **T3 Code (`delegate_task`)**. Outside T3 Code, use `/bs-plan`, `/bs-task`, standalone `/bs-review`, and `/bs-probe`.
+
+A provider or model you asked for never swaps silently: if it is unavailable, the run stops and tells you. A reviewer from your `models.env` that is unreachable pauses the run for review instead.
 
 ---
 
@@ -328,7 +334,7 @@ bootstrap/
 │   ├── flows/          Co-located workflow folders (`<name>/workflow.json` + `rules.md`, plus `workflow.schema.json`)
 │   ├── roles/          Built-in worker role briefs (`role-*.md`)
 │   ├── skills/         Global slash commands (`bs-plan`, `bs-run`, `bs-task`, `bs-review`, `bs-probe`)
-│   └── shared/         Shared convention docs and default `models.env`
+│   └── shared/         Shared convention docs
 ├── docker/             Agent container (T3 Code, code-server, workers, upgrade scripts)
 ├── scaffold/           Starter files copied into new repositories by `bs init` and kept in sync by `bs sync`
 ├── install.sh          First-time install: runs `bs install` from this checkout

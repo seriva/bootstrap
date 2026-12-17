@@ -15,7 +15,7 @@ Invoking `/bs-run <workflow> [options]` drives any named workflow in `workflows/
 
 ## Driver Loop
 
-1. **Setup**: resolve `$TARGET_REPO` and read `AGENTS.md` (**Target** (conventions-core)). Parse `<workflow>` (or `--schema <path>`), forward common options (`--branch`, `--base`, `--plan`, `--phase`, `--target`, `--fact key=value`, `--pairing`, `--implementer`, `--reviewer`, `--implementer-model`, `--reviewer-model`), and map any user-supplied boolean workflow flags (`--flag`) to `--fact flag=true` (`-` -> `_`). Missing workflow name and `--schema` → run `"{{BS_CLI}}" schema --format text` to list available workflows and ask the user.
+1. **Setup**: resolve `$TARGET_REPO` and read `AGENTS.md` (**Target** (conventions-core)). Parse `<workflow>` (or `--schema <path>`), forward common options (`--branch`, `--base`, `--plan`, `--phase`, `--target`, `--fact key=value`, `--implementer`, `--reviewer`, `--fixer`), and map any user-supplied boolean workflow flags (`--flag`) to `--fact flag=true` (`-` -> `_`). Missing workflow name and `--schema` → run `"{{BS_CLI}}" schema --format text` to list available workflows and ask the user.
 2. **Step Loop**: run `"{{BS_CLI}}" next --workflow "<workflow>" --host "$HOST_PROVIDER" --reachable "$REACHABLE"` (plus `--host-model`, `--schema`, and forwarded flags), obey every emitted `RULE`, and execute `ACTION`:
    - `dispatch` → render via `NEXT_CMD` (`"{{BS_CLI}}" prompt ...`) and dispatch via `delegate_task` (**Dispatch** (dispatch)); when `VERIFY=writer`, run **Verify** (dispatch) after the worker replies, and when `VERIFY=readonly`, verify the working tree hash is unchanged.
    - `run_command` → execute `NEXT_CMD` / `next:`.

@@ -105,7 +105,7 @@
         "route_role": {
           "type": "string",
           "enum": ["implementer", "phase-implementer", "fixer", "reviewer"],
-          "description": "Routing slot used by `bs role resolve` when `role` is `verifier` or a custom role so `--pairing` / `--implementer` / `--reviewer` flags still apply."
+          "description": "Routing slot used by `bs role resolve` when `role` is `verifier` or a custom role so `--implementer` / `--reviewer` / `--fixer` flags and models.env role settings still apply."
         },
         "verify": {
           "type": "string",

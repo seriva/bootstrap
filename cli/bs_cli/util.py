@@ -186,33 +186,28 @@ def _parse_env_file(path: str, target: dict[str, str]) -> None:
             target[key] = val
 
 
-def load_models() -> dict[str, str]:
-    """Load default and overridden model configuration."""
-    models: dict[str, str] = {}
-    installed_env = os.path.join(CLI_DIR, "models.env")
-    repo_env = os.path.join(os.path.dirname(CLI_DIR), "workflows", "shared", "models.env")
-    if os.path.isfile(installed_env):
-        _parse_env_file(installed_env, models)
-    elif os.path.isfile(repo_env):
-        _parse_env_file(repo_env, models)
+def user_models_env() -> str:
+    """The user's own model settings, read on every run: ${XDG_CONFIG_HOME:-~/.config}/bootstrap/models.env."""
+    config = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(config, "bootstrap", "models.env")
 
+
+def load_models() -> tuple[dict[str, str], dict[str, str]]:
+    """The user's model settings (their models.env, then $BS_MODELS_ENV; later wins) and, per key, its file."""
+    files = [user_models_env()] if os.path.isfile(user_models_env()) else []
     override = os.environ.get("BS_MODELS_ENV", "")
     if override:
         if not os.path.isfile(override):
-            raise BsError(
-                2,
-                f"bs role resolve: BS_MODELS_ENV not found: {override}",
-                "fix BS_MODELS_ENV path and retry",
-            )
-        _parse_env_file(override, models)
-
-    for p in PROVIDERS:
-        up = p.upper()
-        models.setdefault(f"BS_MODEL_{up}", "none")
-        fix_key = f"BS_FIX_MODEL_{up}"
-        if not models.get(fix_key):
-            models[fix_key] = "none"
-    return models
+            raise BsError(2, f"bs: BS_MODELS_ENV not found: {override}", "fix BS_MODELS_ENV path and retry")
+        files.append(override)
+    models: dict[str, str] = {}
+    sources: dict[str, str] = {}
+    for path in files:
+        layer: dict[str, str] = {}
+        _parse_env_file(path, layer)
+        models.update(layer)
+        sources.update(dict.fromkeys(layer, path))
+    return models, sources
 
 
 def load_paths() -> dict[str, Any]:
