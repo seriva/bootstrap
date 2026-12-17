@@ -120,7 +120,7 @@ for py_path in "$CLI_SRC"/bs_cli/*.py; do
   [ -f "$py_path" ] || continue
   cp "$py_path" "$CLI_DEST/bs_cli/$(basename "$py_path")"
 done
-# Prune stale modules inside cli/bs_cli/ and remove retired scripts/ dir from prior installs.
+# Prune stale modules inside cli/bs_cli/.
 for installed_py in "$CLI_DEST"/bs_cli/*.py; do
   [ -f "$installed_py" ] || continue
   if [ ! -f "$CLI_SRC/bs_cli/$(basename "$installed_py")" ]; then
@@ -129,12 +129,8 @@ for installed_py in "$CLI_DEST"/bs_cli/*.py; do
   fi
 done
 rm -rf "$CLI_DEST/bs_cli/__pycache__"
-if [ -d "$BOOTSTRAP_SHARE_DIR/scripts" ]; then
-  rm -rf "$BOOTSTRAP_SHARE_DIR/scripts"
-  echo "Removed retired $BOOTSTRAP_SHARE_DIR/scripts"
-fi
 
-# Install co-located workflow folders (`flows/<name>/{workflow.json,rules.md}` + meta-schema) and prune stale/retired dirs.
+# Install co-located workflow folders (`flows/<name>/{workflow.json,rules.md}` + meta-schema) and prune stale ones.
 FLOWS_DEST="$BOOTSTRAP_SHARE_DIR/flows"
 mkdir -p "$FLOWS_DEST"
 cp "$FLOWS_SRC/workflow.schema.json" "$FLOWS_DEST/workflow.schema.json"
@@ -163,16 +159,6 @@ for installed_flow in "$FLOWS_DEST"/*/; do
     echo "Removed stale $installed_flow"
   fi
 done
-for retired_dir in "$BOOTSTRAP_SHARE_DIR/schemas" "$BOOTSTRAP_SHARE_DIR/rules"; do
-  if [ -d "$retired_dir" ]; then
-    rm -rf "$retired_dir"
-    echo "Removed retired $retired_dir"
-  fi
-done
-if [ -f "$BOOTSTRAP_SHARE_DIR/workflow.schema.json" ]; then
-  rm -f "$BOOTSTRAP_SHARE_DIR/workflow.schema.json"
-  echo "Removed retired $BOOTSTRAP_SHARE_DIR/workflow.schema.json"
-fi
 
 # Install and render role briefs under roles/ and prune stale ones.
 ROLES_DEST="$BOOTSTRAP_SHARE_DIR/roles"
@@ -278,19 +264,12 @@ strip_frontmatter() {
   awk 'BEGIN{c=0} /^---$/{if(c<2){c++; next}} c>=2{print}'
 }
 
-# Host dirs are shared with the user's own skills, so only names this installer owns are pruned:
-# the bs-* prefix and the skill names used before the bs-* rename.
-RETIRED_SKILL_NAMES=(design-plan execute-plan dev-loop)
-
+# Host dirs are shared with the user's own skills, so only bs-* names (which this installer owns) are pruned.
 # prune_stale <dir> <suffix>: remove installer-owned entries (<skill><suffix>) of skills no longer shipped.
 prune_stale() {
   local dir="$1" suffix="$2" path name current stale
   [ -d "$dir" ] || return 0
-  local candidates=("$dir"/bs-*"$suffix")
-  for name in "${RETIRED_SKILL_NAMES[@]}"; do
-    candidates+=("$dir/$name$suffix")
-  done
-  for path in "${candidates[@]}"; do
+  for path in "$dir"/bs-*"$suffix"; do
     [ -e "$path" ] || [ -L "$path" ] || continue
     name="$(basename "$path")"
     name="${name%"$suffix"}"

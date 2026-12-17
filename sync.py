@@ -22,13 +22,6 @@ GITIGNORE_BLOCK_RE = re.compile(r"# >>> bootstrap-managed\n[\s\S]*?# <<< bootstr
 # Top-level `extends:` key in lefthook.yml, block list or inline list form.
 LEFTHOOK_EXTENDS_RE = re.compile(r"^extends:.*(?:\n[ \t]+-.*)*", re.MULTILINE)
 SHARED_HOOKS_REL = "lefthook-bootstrap.yml"
-# Legacy job condition that kept CI off phase PRs, e.g.
-# if: "!contains(github.head_ref, 'phase')".
-LEGACY_PHASE_SKIP_RE = re.compile(r"^\s*if:.*github\.head_ref.*phase")
-# Broad tool-dir ignores from the pre-managed-block scaffold. The managed block
-# narrows them to session/state subpaths, so they must go or project config such
-# as .claude/skills/ stays uncommittable. Only exact-line matches are removed.
-LEGACY_BROAD_IGNORES = {".claude/", ".agents/", ".gemini/", ".codex/"}
 
 
 def read_text(path):
@@ -93,46 +86,10 @@ def check_lefthook(target_dir):
     return False
 
 
-def check_ci_phase_skip(target_dir):
-    """Scaffolds before phase PRs got CI skipped `-phase-` heads with a job `if:`; returns True on drift.
-    Workflows are project-owned, so they are never rewritten.
-    """
-    workflows_dir = os.path.join(target_dir, ".github", "workflows")
-    if not os.path.isdir(workflows_dir):
-        return False
-    drift = False
-    for name in sorted(os.listdir(workflows_dir)):
-        path = os.path.join(workflows_dir, name)
-        if not name.endswith((".yml", ".yaml")) or not os.path.isfile(path):
-            continue
-        for lineno, line in enumerate(read_text(path).splitlines(), 1):
-            if LEGACY_PHASE_SKIP_RE.search(line):
-                print(
-                    f"  - .github/workflows/{name}:{lineno}: [DRIFT] `if:` skips phase PRs; "
-                    "delete it, phase PRs wait for CI; fix manually"
-                )
-                drift = True
-    return drift
-
-
-def strip_legacy_broad_ignores(text):
-    """Drop exact legacy broad tool-dir lines outside the managed block; returns (text, removed)."""
-    kept, removed = [], []
-    for line in text.split("\n"):
-        if line.strip() in LEGACY_BROAD_IGNORES:
-            removed.append(line.strip())
-        else:
-            kept.append(line)
-    return "\n".join(kept), removed
-
-
 def sync_gitignore(target_dir, managed_gitignore_block, dry_run):
-    """Replace/append/create the managed block; content outside the markers is untouched
-    except for known legacy broad ignores, which the block supersedes.
-    """
+    """Replace/append/create the managed block; content outside the markers is untouched."""
     target_file = os.path.join(target_dir, ".gitignore")
     existing = read_text(target_file) if os.path.isfile(target_file) else None
-    removed = []
 
     if existing is None:
         new_text = managed_gitignore_block
@@ -141,9 +98,8 @@ def sync_gitignore(target_dir, managed_gitignore_block, dry_run):
         if existing_block:
             new_text = existing[:existing_block.start()] + managed_gitignore_block + existing[existing_block.end():]
         else:
-            base, removed = strip_legacy_broad_ignores(existing)
-            separator = "" if base == "" or base.endswith("\n\n") else ("\n" if base.endswith("\n") else "\n\n")
-            new_text = base + separator + managed_gitignore_block
+            separator = "" if existing == "" or existing.endswith("\n\n") else ("\n" if existing.endswith("\n") else "\n\n")
+            new_text = existing + separator + managed_gitignore_block
 
     if existing == new_text:
         report(".gitignore (managed block)", "up to date")
@@ -153,9 +109,6 @@ def sync_gitignore(target_dir, managed_gitignore_block, dry_run):
     else:
         write_text(target_file, new_text)
         report(".gitignore (managed block)", "written")
-    if removed:
-        verb = "would remove" if dry_run else "removed"
-        print(f"    legacy broad ignores {verb} (superseded by managed block): {', '.join(removed)}")
     return True
 
 
@@ -296,23 +249,12 @@ def main():
             if check_lefthook(target_dir):
                 has_drift = True
 
-        if check_ci_phase_skip(target_dir):
-            has_drift = True
-
         # Plan template lives in plans/ (everything the skills read and write); docs/ is for people.
         template_rel_path = os.path.join("plans", "template.md")
         template_src_path = os.path.join(SCAFFOLD_DIR, template_rel_path)
         if os.path.isfile(template_src_path):
             if sync_file(template_rel_path, os.path.join(target_dir, template_rel_path), read_text(template_src_path), dry_run):
                 has_drift = True
-            legacy_template = os.path.join(target_dir, "docs", "feature-plan-template.md")
-            if os.path.isfile(legacy_template):
-                has_drift = True
-                if dry_run:
-                    print("  - docs/feature-plan-template.md: [WOULD REMOVE] (moved to plans/template.md)")
-                else:
-                    os.remove(legacy_template)
-                    print("  - docs/feature-plan-template.md: REMOVED (moved to plans/template.md)")
 
         if managed_gitignore_block is not None and sync_gitignore(target_dir, managed_gitignore_block, dry_run):
             has_drift = True

@@ -97,23 +97,10 @@ check "sync accepts a managed block at EOF without a newline" "$SYNC" "$target"
 check "managed block is not duplicated" test "$(grep -c '^# >>> bootstrap-managed$' "$target/.gitignore")" = 1
 check "--check passes after the EOF fix" "$SYNC" --check "$target"
 
-# A legacy CI `if:` that skips phase PRs is reported, never rewritten.
-ci="$target/.github/workflows/ci.yml"
-cp "$ci" "$ci.orig"
-sed -i "/^jobs:/{n;a\\    if: \"!contains(github.head_ref, 'phase')\"
-}" "$ci"
-check "test setup adds the legacy phase-skip line" grep -q "head_ref, 'phase'" "$ci"
-check_not "--check fails on a CI if: that skips phase PRs" "$SYNC" --check "$target"
-"$SYNC" "$target" >/dev/null 2>&1 || true
-check "sync leaves the workflow alone" grep -q "head_ref, 'phase'" "$ci"
-mv "$ci.orig" "$ci"
-check "--check passes once the line is gone" "$SYNC" --check "$target"
-
-# .gitignore without a managed block: block appended once, legacy broad ignores dropped, own lines kept.
-printf 'my-local-dir/\n.claude/\n.codex/\n' > "$target/.gitignore"
+# .gitignore without a managed block: block appended once, own lines kept.
+printf 'my-local-dir/\n' > "$target/.gitignore"
 check "sync adds the managed block" "$SYNC" "$target"
 check "managed block appended once" test "$(grep -c '^# >>> bootstrap-managed$' "$target/.gitignore")" = 1
-check_not "legacy broad ignores removed" grep -qxE '\.claude/|\.codex/' "$target/.gitignore"
 check "project ignores kept" grep -qx 'my-local-dir/' "$target/.gitignore"
 check "--check passes after adding the block" "$SYNC" --check "$target"
 
@@ -139,31 +126,20 @@ BS_MODEL_CODEX="smoke-override-model"
 BS_FIX_MODEL_AGY="smoke-fix-model"
 BS_FIX_MODEL_CODEX=""
 EOF
-# Leftovers of an earlier install (dropped skills, retired skills, legacy scripts/recovery.md/schemas/rules/top-level role docs) next to the user's own files.
-mkdir -p "$home/.claude/skills/bs-dropped" "$home/.claude/skills/bs-loop" "$home/.claude/skills/bs-exec" \
-  "$home/.claude/skills/dev-loop" "$home/.claude/skills/own-skill" \
+# Leftovers of an earlier install (dropped skills, docs, CLI modules, roles, flows) next to the user's own files.
+mkdir -p "$home/.claude/skills/bs-dropped" "$home/.claude/skills/own-skill" \
   "$home/.claude/commands" "$home/.pi/agent/prompts" "$home/.pi/agent/skills/bs-dropped" "$home/.config/Code/User/prompts" \
-  "$home/.local/share/bootstrap/scripts" "$home/.local/share/bootstrap/cli/bs_cli" \
-  "$home/.local/share/bootstrap/schemas" "$home/.local/share/bootstrap/rules" \
-  "$home/.local/share/bootstrap/roles" "$home/.local/share/bootstrap/flows/stale-flow" "$home/.local/bin"
-touch "$home/.claude/commands/bs-dropped.md" "$home/.claude/commands/bs-loop.md" "$home/.claude/commands/bs-exec.md" \
-  "$home/.claude/commands/own-command.md" \
+  "$home/.local/share/bootstrap/cli/bs_cli" "$home/.local/share/bootstrap/roles" "$home/.local/share/bootstrap/flows/stale-flow" "$home/.local/bin"
+touch "$home/.claude/commands/bs-dropped.md" "$home/.claude/commands/own-command.md" \
   "$home/.pi/agent/prompts/bs-dropped.md" "$home/.pi/agent/prompts/own.md" \
   "$home/.config/Code/User/prompts/bs-dropped.prompt.md" "$home/.config/Code/User/prompts/own.prompt.md" \
-  "$home/.local/share/bootstrap/conventions.md" "$home/.local/share/bootstrap/recovery.md" \
-  "$home/.local/share/bootstrap/workflow.schema.json" "$home/.local/share/bootstrap/role-implementer.md" \
-  "$home/.local/share/bootstrap/scripts/bs-dropped" "$home/.local/share/bootstrap/cli/bs_cli/stale.py" \
-  "$home/.local/share/bootstrap/schemas/stale.json" "$home/.local/share/bootstrap/rules/stale.md" \
+  "$home/.local/share/bootstrap/stale-doc.md" "$home/.local/share/bootstrap/cli/bs_cli/stale.py" \
   "$home/.local/share/bootstrap/roles/role-stale.md" "$home/.local/share/bootstrap/flows/stale-flow/workflow.json"
 check "install succeeds" "${install_env[@]}" "$INSTALL"
-for stale in .claude/skills/bs-dropped .claude/skills/bs-loop .claude/skills/bs-exec .claude/skills/dev-loop \
-  .claude/commands/bs-dropped.md .claude/commands/bs-loop.md .claude/commands/bs-exec.md \
+for stale in .claude/skills/bs-dropped .claude/commands/bs-dropped.md \
   .pi/agent/prompts/bs-dropped.md .pi/agent/skills/bs-dropped \
-  .config/Code/User/prompts/bs-dropped.prompt.md .local/share/bootstrap/conventions.md \
-  .local/share/bootstrap/recovery.md .local/share/bootstrap/scripts \
-  .local/share/bootstrap/cli/bs_cli/stale.py .local/share/bootstrap/schemas \
-  .local/share/bootstrap/rules .local/share/bootstrap/workflow.schema.json \
-  .local/share/bootstrap/role-implementer.md .local/share/bootstrap/roles/role-stale.md \
+  .config/Code/User/prompts/bs-dropped.prompt.md .local/share/bootstrap/stale-doc.md \
+  .local/share/bootstrap/cli/bs_cli/stale.py .local/share/bootstrap/roles/role-stale.md \
   .local/share/bootstrap/flows/stale-flow; do
   check_not "install removes stale $stale" test -e "$home/$stale"
 done
