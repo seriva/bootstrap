@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from bs_cli.util import PROVIDERS, BsError, load_models, print_json
+from bs_cli.util import PROVIDERS, BsError, BsParser, load_models, print_json
 
 _ROLE_USAGE = """\
 Usage: bs role resolve --host <provider> --role <role> [options]
@@ -176,49 +176,24 @@ def resolve_role_spec(
 def cmd_role(args: list[str], json_mode: bool = False) -> int:
     if not args or args[0] != "resolve":
         raise BsError(2, _ROLE_USAGE, _ROLE_NEXT_USAGE)
-    rest = args[1:]
-    opts: dict[str, str] = {}
-    pairing = False
-    has_delegate = False
-    i = 0
-    while i < len(rest):
-        arg = rest[i]
-        if arg in (
-            "--host",
-            "--host-model",
-            "--role",
-            "--implementer",
-            "--reviewer",
-            "--implementer-model",
-            "--reviewer-model",
-            "--reachable",
-        ):
-            if i + 1 >= len(rest):
-                raise BsError(2, _ROLE_USAGE, _ROLE_NEXT_USAGE)
-            opts[arg] = rest[i + 1]
-            i += 2
-        elif arg == "--pairing":
-            pairing = True
-            i += 1
-        elif arg == "--has-delegate":
-            has_delegate = True
-            i += 1
-        elif arg in ("-h", "--help"):
-            raise BsError(2, _ROLE_USAGE, _ROLE_NEXT_USAGE)
-        else:
-            raise BsError(2, _ROLE_USAGE, _ROLE_NEXT_USAGE)
+    parser = BsParser(_ROLE_USAGE, _ROLE_NEXT_USAGE)
+    for flag in ("--host", "--host-model", "--role", "--implementer", "--reviewer", "--implementer-model", "--reviewer-model", "--reachable"):
+        parser.add_argument(flag, default="")
+    parser.add_argument("--pairing", action="store_true")
+    parser.add_argument("--has-delegate", action="store_true")
+    opts, _ = parser.parse(args[1:])
 
     res = resolve_role_spec(
-        host=opts.get("--host", ""),
-        role=opts.get("--role", ""),
-        host_model=opts.get("--host-model", ""),
-        pairing=pairing,
-        implementer_flag=opts.get("--implementer", ""),
-        reviewer_flag=opts.get("--reviewer", ""),
-        implementer_model=opts.get("--implementer-model", ""),
-        reviewer_model=opts.get("--reviewer-model", ""),
-        has_delegate=has_delegate,
-        reachable_csv=opts.get("--reachable", ""),
+        host=opts.host,
+        role=opts.role,
+        host_model=opts.host_model,
+        pairing=opts.pairing,
+        implementer_flag=opts.implementer,
+        reviewer_flag=opts.reviewer,
+        implementer_model=opts.implementer_model,
+        reviewer_model=opts.reviewer_model,
+        has_delegate=opts.has_delegate,
+        reachable_csv=opts.reachable,
     )
     if json_mode:
         print_json(res)

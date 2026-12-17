@@ -6,7 +6,7 @@ import os
 import re
 from typing import Any
 
-from bs_cli.pr import (
+from bs_cli.review_state import (
     _fetch_body,
     format_state,
     inspect_pr,
@@ -16,7 +16,7 @@ from bs_cli.pr import (
     review_ci,
     set_gate,
 )
-from bs_cli.util import BsError, has_ref, print_json, repo_root, run_git, strip_md_wrappers
+from bs_cli.util import BsError, BsParser, has_ref, print_json, repo_root, run_git, strip_md_wrappers
 
 _CHECK_USAGE = """\
 Usage: bs review check --pass <N> --base <ref> [--fix-shas <csv|none>] <reply-file>
@@ -287,32 +287,16 @@ def check_review_reply(
 
 
 def _cmd_check(args: list[str], json_mode: bool) -> int:
-    pass_str = ""
-    base = ""
-    fix_shas = ""
-    reply_file = ""
-    i = 0
-    while i < len(args):
-        arg = args[i]
-        if arg == "--pass" and i + 1 < len(args):
-            pass_str = args[i + 1]
-            i += 2
-        elif arg == "--base" and i + 1 < len(args):
-            base = args[i + 1]
-            i += 2
-        elif arg == "--fix-shas" and i + 1 < len(args):
-            fix_shas = args[i + 1]
-            i += 2
-        elif arg in ("-h", "--help") or arg.startswith("-"):
-            raise BsError(2, _CHECK_USAGE, _CHECK_NEXT[2])
-        else:
-            if reply_file:
-                raise BsError(2, _CHECK_USAGE, _CHECK_NEXT[2])
-            reply_file = arg
-            i += 1
+    parser = BsParser(_CHECK_USAGE, _CHECK_NEXT[2])
+    parser.add_argument("--pass", dest="pass_str", default="")
+    parser.add_argument("--base", default="")
+    parser.add_argument("--fix-shas", default="")
+    parser.add_argument("reply_file", nargs="?", default="")
+    opts, _ = parser.parse(args)
+    pass_str, base, fix_shas, reply_file = opts.pass_str, opts.base, opts.fix_shas, opts.reply_file
 
     if not re.fullmatch(r"[0-9]+", pass_str) or int(pass_str) == 0 or not base or not reply_file:
-        raise BsError(2, _CHECK_USAGE, _CHECK_NEXT[2])
+        parser.error("")
 
     top = repo_root(prefix="bs review check", next_action=_CHECK_NEXT[2])
     res = check_review_reply(top, int(pass_str), base, reply_file, fix_shas=fix_shas)

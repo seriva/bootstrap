@@ -9,7 +9,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from bs_cli.util import BsError, load_paths, print_json, run_git
+from bs_cli.util import BsError, BsParser, load_paths, print_json, run_git
 
 ROLE_DOCS: dict[str, str] = {
     "implementer": "role-implementer",
@@ -670,29 +670,13 @@ _SCHEMA_NEXT_USAGE = (
 
 
 def cmd_schema(args: list[str], json_mode: bool = False) -> int:
-    wf_filter = ""
-    schema_path = ""
-    fmt = "json" if json_mode else "text"
-    validate = False
-    i = 0
-    while i < len(args):
-        arg = args[i]
-        if arg == "--workflow" and i + 1 < len(args):
-            wf_filter = args[i + 1]
-            i += 2
-        elif arg == "--schema" and i + 1 < len(args):
-            schema_path = args[i + 1]
-            i += 2
-        elif arg == "--format" and i + 1 < len(args):
-            fmt = args[i + 1]
-            i += 2
-        elif arg == "--validate":
-            validate = True
-            i += 1
-        elif arg in ("-h", "--help"):
-            raise BsError(2, _SCHEMA_USAGE, _SCHEMA_NEXT_USAGE)
-        else:
-            raise BsError(2, _SCHEMA_USAGE, _SCHEMA_NEXT_USAGE)
+    parser = BsParser(_SCHEMA_USAGE, _SCHEMA_NEXT_USAGE)
+    parser.add_argument("--workflow", default="")
+    parser.add_argument("--schema", default="")
+    parser.add_argument("--format", default="json" if json_mode else "text")
+    parser.add_argument("--validate", action="store_true")
+    opts, _ = parser.parse(args)
+    wf_filter, schema_path, fmt, validate = opts.workflow, opts.schema, opts.format, opts.validate
 
     if fmt not in ("text", "json", "mermaid"):
         raise BsError(2, f"bs schema: unknown format: {fmt}", _SCHEMA_NEXT_USAGE)

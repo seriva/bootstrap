@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
 import subprocess
 import sys
-from typing import Any
+from typing import Any, NoReturn
 
 CLI_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
@@ -27,6 +28,65 @@ class BsError(Exception):
 def fail(code: int, message: str = "", next_action: str = "") -> None:
     """Raise a controlled BsError."""
     raise BsError(code, message, next_action)
+
+
+class BsParser(argparse.ArgumentParser):
+    """argparse under the bs error contract: a bad call or -h/--help raises BsError(2) with the command's usage.
+
+    The token after an option that takes a value is always its value, even when it starts with "-"
+    (e.g. `--defer "-1 off-by-one"`). A bare "--" is a bad call unless `parse(..., dashdash=True)`,
+    which stops there and returns what follows it.
+    With `prefix`, the error names the problem ("<prefix>: unrecognized arguments: -x") above the usage.
+    """
+
+    def __init__(self, usage: str, next_action: str, prefix: str = "") -> None:
+        super().__init__(add_help=False, allow_abbrev=False, exit_on_error=False)
+        self.bs_usage = usage
+        self.bs_next = next_action
+        self.bs_prefix = prefix
+        self._takes_value: set[str] = set()
+
+    def add_argument(self, *args: Any, **kwargs: Any) -> argparse.Action:
+        action = super().add_argument(*args, **kwargs)
+        if action.option_strings and action.nargs != 0:
+            self._takes_value.update(action.option_strings)
+        return action
+
+    def error(self, message: str) -> NoReturn:  # argparse routes every bad call here
+        detail = f"{self.bs_prefix}: {message}\n" if self.bs_prefix and message else ""
+        raise BsError(2, detail + self.bs_usage, self.bs_next)
+
+    def parse(self, args: list[str], dashdash: bool = False) -> tuple[argparse.Namespace, list[str]]:
+        """Parse `args`; with `dashdash`, only those before "--", also returning the ones after it ([] when absent)."""
+        tokens: list[str] = []
+        after: list[str] = []
+        i = 0
+        while i < len(args):
+            tok = args[i]
+            if tok == "--":
+                if not dashdash:
+                    self.error("unexpected --")
+                after = args[i + 1 :]
+                break
+            if tok in ("-h", "--help"):
+                self.error("")
+            if tok in self._takes_value and i + 1 < len(args):
+                value = args[i + 1]
+                if tok.startswith("--"):
+                    tokens.append(f"{tok}={value}")
+                elif value:
+                    tokens.append(tok + value)  # -mVALUE: argparse would keep the "=" of -m=VALUE
+                else:
+                    tokens += [tok, value]
+                i += 2
+                continue
+            tokens.append(tok)
+            i += 1
+        try:
+            ns = self.parse_args(tokens)
+        except argparse.ArgumentError as exc:
+            self.error(str(exc))
+        return ns, after
 
 
 def run_cmd(
@@ -130,7 +190,7 @@ def load_models() -> dict[str, str]:
     """Load default and overridden model configuration."""
     models: dict[str, str] = {}
     installed_env = os.path.join(CLI_DIR, "models.env")
-    repo_env = os.path.join(os.path.dirname(CLI_DIR), "shared", "models.env")
+    repo_env = os.path.join(os.path.dirname(CLI_DIR), "workflows", "shared", "models.env")
     if os.path.isfile(installed_env):
         _parse_env_file(installed_env, models)
     elif os.path.isfile(repo_env):
@@ -157,7 +217,7 @@ def load_models() -> dict[str, str]:
 
 def load_paths() -> dict[str, Any]:
     """Load installed doc/skill/flow/role paths from paths.json, or fall back to source repo layout."""
-    workflows_dir = os.path.dirname(CLI_DIR)
+    workflows_dir = os.path.join(os.path.dirname(CLI_DIR), "workflows")
     env_flows = os.environ.get("BS_FLOWS_DIR", "")
     env_roles = os.environ.get("BS_ROLES_DIR", "")
     paths_json = os.path.join(CLI_DIR, "paths.json")

@@ -7,10 +7,10 @@ import re
 from typing import Any
 
 from bs_cli.plan import parse_plan_info
-from bs_cli.pr import _fetch_body, load_state
+from bs_cli.review_state import _fetch_body, load_state
 from bs_cli.review import PASS1_SECTIONS, PASSN_SECTIONS
 from bs_cli.schema import resolve_role_doc
-from bs_cli.util import BsError, has_ref, load_paths, print_json, repo_root, run_git
+from bs_cli.util import BsError, BsParser, has_ref, load_paths, print_json, repo_root, run_git
 
 _PROMPT_USAGE = """\
 Usage: bs prompt <role> [options]
@@ -295,44 +295,29 @@ def cmd_prompt(args: list[str], json_mode: bool = False) -> int:
         "--probe-skill": "probe_skill",
     }
 
-    i = 0
-    while i < len(rest):
-        arg = rest[i]
-        if arg in val_flags:
-            if i + 1 >= len(rest):
-                raise BsError(2, _PROMPT_USAGE, _PROMPT_NEXT)
-            opts[val_flags[arg]] = rest[i + 1]
-            i += 2
-        elif arg == "--pass":
-            if i + 1 >= len(rest) or not rest[i + 1].isdigit() or int(rest[i + 1]) <= 0:
-                raise BsError(2, _PROMPT_USAGE, _PROMPT_NEXT)
-            opts["pass_num"] = int(rest[i + 1])
-            i += 2
-        elif arg == "--defer":
-            if i + 1 >= len(rest) or not rest[i + 1].strip():
-                raise BsError(2, _PROMPT_USAGE, _PROMPT_NEXT)
-            opts["deferred"].append(rest[i + 1])
-            i += 2
-        elif arg == "--keep-gate":
-            if i + 1 >= len(rest) or not rest[i + 1].strip():
-                raise BsError(2, _PROMPT_USAGE, _PROMPT_NEXT)
-            opts["kept_gate"].append(rest[i + 1])
-            i += 2
-        elif arg == "--var":
-            if i + 1 >= len(rest) or "=" not in rest[i + 1]:
-                raise BsError(2, _PROMPT_USAGE, _PROMPT_NEXT)
-            k, v = rest[i + 1].split("=", 1)
-            if not k.strip():
-                raise BsError(2, _PROMPT_USAGE, _PROMPT_NEXT)
-            opts["vars"][k.strip()] = v
-            i += 2
-        elif arg == "--no-pr-state":
-            opts["no_pr_state"] = True
-            i += 1
-        elif arg in ("-h", "--help"):
-            raise BsError(2, _PROMPT_USAGE, _PROMPT_NEXT)
-        else:
-            raise BsError(2, _PROMPT_USAGE, _PROMPT_NEXT)
+    parser = BsParser(_PROMPT_USAGE, _PROMPT_NEXT)
+    for flag, key in val_flags.items():
+        parser.add_argument(flag, dest=key)
+    parser.add_argument("--pass", dest="pass_num", action="append", default=[])
+    parser.add_argument("--defer", dest="deferred", action="append", default=[])
+    parser.add_argument("--keep-gate", dest="kept_gate", action="append", default=[])
+    parser.add_argument("--var", dest="vars", action="append", default=[])
+    parser.add_argument("--no-pr-state", action="store_true")
+    parsed, _ = parser.parse(rest)
+    opts.update({k: v for k, v in vars(parsed).items() if k in val_flags.values() and v is not None})
+    if any(not p.isdigit() or int(p) <= 0 for p in parsed.pass_num):
+        parser.error("")
+    if parsed.pass_num:
+        opts["pass_num"] = int(parsed.pass_num[-1])
+    if any(not item.strip() for item in parsed.deferred + parsed.kept_gate):
+        parser.error("")
+    opts["deferred"], opts["kept_gate"] = parsed.deferred, parsed.kept_gate
+    for var in parsed.vars:
+        k, sep, v = var.partition("=")
+        if not sep or not k.strip():
+            parser.error("")
+        opts["vars"][k.strip()] = v
+    opts["no_pr_state"] = parsed.no_pr_state
 
     text = build_prompt(role, opts)
     if json_mode:

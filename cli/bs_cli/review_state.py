@@ -1,4 +1,4 @@
-"""PR CI wait (`bs pr ci`) and PR review state management (`bs review state|get|record|set|ci`)."""
+"""Review state kept in the PR body (`bs review state|get|record|set|ci`): Gate line, report, and the bs-review-state block."""
 
 from __future__ import annotations
 
@@ -6,10 +6,10 @@ import json
 import os
 import re
 import tempfile
-import time
 from typing import Any
 
-from bs_cli.util import BsError, print_json, repo_root, run_gh
+from bs_cli.pr import wait_pr_ci
+from bs_cli.util import BsError, BsParser, run_gh
 
 PLACEHOLDER = "*Automated AI review & fix cycle in progress...*"
 FIX_SUBJECT_SUFFIX = ": address review feedback"
@@ -26,19 +26,6 @@ GATE_MARKER_RE = re.compile(r"\*\*Gate(?::\*\*|\*\*:)")
 GATE_CI_RE = re.compile(r"\bCI:\s*([a-z][a-z-]*)")
 VALID_GATES = {"PASSED", "BLOCKED_BY_DEFECTS", "BLOCKED_BY_CI"}
 
-_PR_CI_USAGE = """\
-Usage: bs pr ci <branch>
-       bs pr body --summary-file <file> (--plan <plan> --phase <N> | --task "<task>") [--implementer-reply <file>] [--gate "<line>"]...
-`pr ci` watches the checks of <branch>'s PR (gh pr checks --watch --fail-fast) and prints one line:
-  pass | skipped | fail <check>,... | conflict | none-configured
-Exit: 0 ok, 2 usage or not a repo, 3 gh failed after its retries (e.g. no PR for <branch>).
-On a non-zero exit, the last stderr line is "next: <action>" for the caller."""
-
-_PR_CI_NEXT = {
-    2: "fix the call (bs pr ci <branch>, inside the repo), then retry",
-    3: "treat it as BLOCKED_BY_CI with the gh error above (e.g. no PR for the branch)",
-}
-
 _REVIEW_STATE_USAGE = """\
 Usage: bs review state <branch>
        bs review get <branch>
@@ -54,110 +41,6 @@ _REVIEW_NEXT = {
     3: "gh failed (error above): retry once; if it fails again, stop and report the error",
     4: "stop and report: the PR body is missing its review marker or has a corrupted bs-review-state block",
 }
-
-
-# ---------------------------------------------------------------------------
-# bs pr ci
-# ---------------------------------------------------------------------------
-
-
-def _json_field(text: str, key: str) -> str:
-    """Return a top-level string field of a gh --json object, or "" when absent or malformed."""
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return ""
-    return str(data.get(key, "")) if isinstance(data, dict) else ""
-
-
-def wait_pr_ci(top: str, branch: str) -> str:
-    """Wait for PR CI checks and return: pass | skipped | fail <csv> | conflict | none-configured."""
-    interval = int(os.environ.get("BS_PR_CI_POLL_INTERVAL", "10"))
-    limit = int(os.environ.get("BS_PR_CI_POLL_LIMIT", "3"))
-    has_workflows = os.path.isdir(os.path.join(top, ".github", "workflows"))
-
-    def checks_list() -> list[tuple[str, str]]:
-        res = run_gh(
-            ["pr", "checks", branch, "--json", "name,bucket"],
-            cwd=top,
-            missing_code=3,
-            missing_next=_PR_CI_NEXT[3],
-        )
-        if res.returncode != 0:
-            return []
-        try:
-            checks = json.loads(res.stdout)
-        except ValueError:
-            return []
-        if not isinstance(checks, list):
-            return []
-        return [(str(c.get("bucket", "")), str(c.get("name", ""))) for c in checks if isinstance(c, dict)]
-
-    retries = 0
-    gh_retries = 0
-    while True:
-        res = run_gh(
-            ["pr", "checks", branch, "--watch", "--fail-fast"],
-            cwd=top,
-            missing_code=3,
-            missing_next=_PR_CI_NEXT[3],
-        )
-        out = "\n".join(part for part in (res.stdout.rstrip("\n"), res.stderr.rstrip("\n")) if part).strip()
-        if res.returncode == 0:
-            rows = checks_list()
-            if rows and all(bucket == "skipping" for bucket, _ in rows):
-                return "skipped"
-            return "pass"
-
-        if "no checks reported" in out:
-            m_res = run_gh(
-                ["pr", "view", branch, "--json", "mergeable"],
-                cwd=top,
-                missing_code=3,
-                missing_next=_PR_CI_NEXT[3],
-            )
-            if m_res.returncode == 0 and _json_field(m_res.stdout, "mergeable") == "CONFLICTING":
-                return "conflict"
-            if has_workflows and retries < limit:
-                retries += 1
-                if interval > 0:
-                    time.sleep(interval)
-                continue
-            return "none-configured"
-
-        rows = checks_list()
-        failed = [name for bucket, name in rows if bucket in ("fail", "cancel")]
-        if failed:
-            return f"fail {','.join(failed)}"
-
-        if "no pull requests found" not in out and gh_retries < limit:
-            gh_retries += 1
-            if interval > 0:
-                time.sleep(interval)
-            continue
-
-        raise BsError(3, out or "bs pr ci: gh pr checks failed", _PR_CI_NEXT[3])
-
-
-def cmd_pr(args: list[str], json_mode: bool = False) -> int:
-    if args and args[0] == "body":
-        from bs_cli.pr_body import cmd_pr_body  # lazy: pr_body imports review, which imports pr
-
-        return cmd_pr_body(args[1:], json_mode=json_mode)
-    if len(args) != 2 or args[0] != "ci" or not args[1] or args[1].startswith("-"):
-        raise BsError(2, _PR_CI_USAGE, _PR_CI_NEXT[2])
-    top = repo_root(prefix="bs pr ci", next_action=_PR_CI_NEXT[2])
-    result = wait_pr_ci(top, args[1])
-    if json_mode:
-        print_json({"branch": args[1], "result": result})
-    else:
-        print(result)
-    return 0
-
-
-# ---------------------------------------------------------------------------
-# review state / get / record / set / ci
-# ---------------------------------------------------------------------------
 
 
 def default_state() -> dict[str, Any]:
@@ -384,33 +267,21 @@ def record_state(branch: str, opts: list[str], cwd: str | None = None) -> dict[s
     body = _fetch_body(branch, cwd=cwd)
     st, match = load_state(body)
 
-    i = 0
-    changed = False
-    while i < len(opts):
-        flag = opts[i]
-        if flag == "--fix-used":
-            st["fix_used"] = True
-            changed = True
-            i += 1
-        elif flag in ("--fix-sha", "--pass", "--defer", "--keep-gate"):
-            if i + 1 >= len(opts) or not opts[i + 1].strip():
-                raise BsError(2, f"bs review record: {flag} requires a non-empty value", _REVIEW_NEXT[2])
-            val = opts[i + 1]
-            if flag == "--fix-sha":
-                st["fix_used"] = True
-                _append_unique(st["fix_shas"], val)
-            elif flag == "--pass":
-                _append_unique(st["passes"], val)
-            elif flag == "--defer":
-                _append_unique(st["deferred"], val)
-            elif flag == "--keep-gate":
-                _append_unique(st["gate_changes_kept"], val)
-            changed = True
-            i += 2
-        else:
-            raise BsError(2, f"bs review record: unknown option: {flag}", _REVIEW_NEXT[2])
-
-    if not changed:
+    parser = BsParser("", _REVIEW_NEXT[2], prefix="bs review record")
+    parser.add_argument("--fix-used", action="store_true")
+    lists = {"--fix-sha": "fix_shas", "--pass": "passes", "--defer": "deferred", "--keep-gate": "gate_changes_kept"}
+    for flag, key in lists.items():
+        parser.add_argument(flag, dest=key, action="append", default=[])
+    parsed, _ = parser.parse(opts)
+    for flag, key in lists.items():
+        values = getattr(parsed, key)
+        if any(not v.strip() for v in values):
+            raise BsError(2, f"bs review record: {flag} requires a non-empty value", _REVIEW_NEXT[2])
+        for v in values:
+            _append_unique(st[key], v)
+    if parsed.fix_used or parsed.fix_shas:
+        st["fix_used"] = True
+    if not parsed.fix_used and not any(getattr(parsed, key) for key in lists.values()):
         raise BsError(2, "bs review record: requires at least one option", _REVIEW_NEXT[2])
 
     payload = json.dumps(st, separators=(",", ":"), ensure_ascii=False).replace("-->", "--\\u003e")
@@ -494,3 +365,4 @@ def review_ci(top: str, branch: str, passes: str) -> tuple[str, str, str]:
             "and return the PR URL with REVIEW_STATUS=BLOCKED_BY_CI"
         )
     return status, ci, nxt
+

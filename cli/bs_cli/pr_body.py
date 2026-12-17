@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Any
 
-from bs_cli.pr import PLACEHOLDER
+from bs_cli.review_state import PLACEHOLDER
 from bs_cli.review import parse_items, parse_sections
-from bs_cli.util import BsError, print_json, repo_root
+from bs_cli.util import BsError, BsParser, print_json, repo_root
 
 _PR_BODY_USAGE = """\
 Usage: bs pr body --summary-file <file> (--plan <plan> --phase <N> | --task "<task>")
@@ -113,33 +112,17 @@ def render_body(
 
 
 def cmd_pr_body(args: list[str], json_mode: bool = False) -> int:
-    opts: dict[str, Any] = {"gates": []}
-    val_flags = {
-        "--summary-file": "summary_file",
-        "--plan": "plan",
-        "--phase": "phase",
-        "--task": "task",
-        "--implementer-reply": "reply_file",
-    }
-    i = 0
-    while i < len(args):
-        arg = args[i]
-        if arg in val_flags or arg == "--gate":
-            if i + 1 >= len(args):
-                raise BsError(2, _PR_BODY_USAGE, _PR_BODY_NEXT)
-            if arg == "--gate":
-                opts["gates"].append(args[i + 1])
-            else:
-                opts[val_flags[arg]] = args[i + 1]
-            i += 2
-        else:
-            raise BsError(2, _PR_BODY_USAGE, _PR_BODY_NEXT)
+    parser = BsParser(_PR_BODY_USAGE, _PR_BODY_NEXT)
+    for flag in ("--summary-file", "--plan", "--phase", "--task", "--implementer-reply"):
+        parser.add_argument(flag, default="")
+    parser.add_argument("--gate", dest="gates", action="append", default=[])
+    opts, _ = parser.parse(args)
 
-    plan, phase, task = opts.get("plan", ""), str(opts.get("phase", "")), opts.get("task", "")
-    if not opts.get("summary_file") or not ((plan and phase.isdigit()) or task) or (task and plan):
-        raise BsError(2, _PR_BODY_USAGE, _PR_BODY_NEXT)
+    plan, phase, task = opts.plan, opts.phase, opts.task
+    if not opts.summary_file or not ((plan and phase.isdigit()) or task) or (task and plan):
+        parser.error("")
 
-    summary = _read(opts["summary_file"], "--summary-file")
+    summary = _read(opts.summary_file, "--summary-file")
     if not summary.strip():
         raise BsError(2, "bs pr body: --summary-file is empty", _PR_BODY_NEXT)
     if plan:
@@ -149,9 +132,9 @@ def cmd_pr_body(args: list[str], json_mode: bool = False) -> int:
             raise BsError(2, f"bs pr body: no task lines under ### Phase {phase} in {plan}", _PR_BODY_NEXT)
     else:
         tasks = [f"- [x] {task.strip()}"]
-    reply = _read(opts["reply_file"], "--implementer-reply") if opts.get("reply_file") else ""
+    reply = _read(opts.implementer_reply, "--implementer-reply") if opts.implementer_reply else ""
 
-    body = render_body(summary, tasks, opts["gates"], reply)
+    body = render_body(summary, tasks, opts.gates, reply)
     if json_mode:
         print_json({"body": body})
     else:

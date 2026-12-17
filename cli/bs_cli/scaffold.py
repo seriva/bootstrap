@@ -7,7 +7,7 @@ import re
 import shutil
 from typing import Any
 
-from bs_cli.util import BsError, load_paths, print_json, run_git
+from bs_cli.util import BsError, BsParser, load_paths, print_json, run_git
 
 _INIT_USAGE = """\
 Usage: bs init <target_dir> [--type continuous|versioned] [--force]
@@ -106,27 +106,12 @@ def init_project(target: str, profile: str, force: bool) -> dict[str, Any]:
 
 
 def cmd_init(args: list[str], json_mode: bool = False) -> int:
-    target, profile, force = "", "continuous", False
-    i = 0
-    while i < len(args):
-        arg = args[i]
-        if arg in ("-h", "--help"):
-            raise BsError(2, _INIT_USAGE, _INIT_NEXT)
-        if arg in ("-t", "--type"):
-            if i + 1 >= len(args):
-                raise BsError(2, f"bs init: {arg} needs a value\n{_INIT_USAGE}", _INIT_NEXT)
-            profile = args[i + 1]
-            i += 2
-            continue
-        if arg.startswith("--type="):
-            profile = arg.split("=", 1)[1]
-        elif arg in ("-f", "--force"):
-            force = True
-        elif arg.startswith("-") or target:
-            raise BsError(2, f"bs init: unexpected argument: {arg}\n{_INIT_USAGE}", _INIT_NEXT)
-        else:
-            target = arg
-        i += 1
+    parser = BsParser(_INIT_USAGE, _INIT_NEXT, prefix="bs init")
+    parser.add_argument("-t", "--type", dest="profile", default="continuous")
+    parser.add_argument("-f", "--force", action="store_true")
+    parser.add_argument("target", nargs="?", default="")
+    opts, _ = parser.parse(args)
+    target, profile, force = opts.target, opts.profile, opts.force
     if not target:
         raise BsError(2, f"bs init: target directory required\n{_INIT_USAGE}", _INIT_NEXT)
     if profile not in PROFILES:
@@ -210,7 +195,7 @@ def _sync_gitignore(rep: _Report, target: str, block: str) -> None:
 
 def _is_bootstrap_repo(path: str) -> bool:
     """The bootstrap checkout owns the scaffold, so only its own AGENTS.md Part 1 is synced."""
-    return os.path.isfile(os.path.join(path, "scaffold", "AGENTS.md")) and os.path.isdir(os.path.join(path, "workflows", "cli", "bs_cli"))
+    return os.path.isfile(os.path.join(path, "scaffold", "AGENTS.md")) and os.path.isdir(os.path.join(path, "cli", "bs_cli"))
 
 
 def default_targets(cwd: str) -> list[str]:
@@ -273,18 +258,15 @@ _STATE_TEXT = {
 
 
 def cmd_sync(args: list[str], json_mode: bool = False) -> int:
-    check = dry_run = False
+    parser = BsParser(_SYNC_USAGE, _SYNC_NEXT, prefix="bs sync")
+    parser.add_argument("-c", "--check", action="store_true")
+    parser.add_argument("-n", "--dry-run", action="store_true")
+    parser.add_argument("paths", nargs="*")
+    opts, _ = parser.parse(args)
+    check, dry_run = opts.check, opts.dry_run
     targets: list[str] = []
-    for arg in args:
-        if arg in ("-h", "--help"):
-            raise BsError(2, _SYNC_USAGE, _SYNC_NEXT)
-        if arg in ("-c", "--check"):
-            check = True
-        elif arg in ("-n", "--dry-run"):
-            dry_run = True
-        elif arg.startswith("-"):
-            raise BsError(2, f"bs sync: unknown option: {arg}\n{_SYNC_USAGE}", _SYNC_NEXT)
-        elif os.path.isdir(arg):
+    for arg in opts.paths:
+        if os.path.isdir(arg):
             targets.append(os.path.abspath(arg))
         elif os.path.isfile(arg) and os.path.basename(arg) == "AGENTS.md":
             targets.append(os.path.dirname(os.path.abspath(arg)))

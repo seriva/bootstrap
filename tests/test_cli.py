@@ -11,7 +11,7 @@ import tempfile
 import unittest
 
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-CLI_DIR = os.path.join(REPO_DIR, "workflows", "cli")
+CLI_DIR = os.path.join(REPO_DIR, "cli")
 TESTS_DIR = os.path.dirname(os.path.realpath(__file__))
 BS_BIN = os.path.join(CLI_DIR, "bs")
 

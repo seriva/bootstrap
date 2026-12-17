@@ -17,7 +17,7 @@ sys.path.insert(0, TESTS_DIR)
 from support import BS, CLI_DIR, REPO_DIR, BsTestCase  # noqa: E402
 
 sys.path.insert(0, CLI_DIR)
-from bs_cli import pr  # noqa: E402
+from bs_cli import review_state  # noqa: E402
 from bs_cli.main import _DISPATCH  # noqa: E402
 
 WORKFLOWS = os.path.join(REPO_DIR, "workflows")
@@ -223,8 +223,8 @@ class InstallTests(BsTestCase):
     def test_cross_file_contracts(self) -> None:
         loop = self.read(os.path.join(WORKFLOWS, "flows", "loop", "workflow.json"))
         for gate in ("PASSED", "BLOCKED_BY_DEFECTS", "BLOCKED_BY_CI"):
-            self.assertIn(gate, loop, "loop workflow and pr.py agree on gate names")
-        self.assertIn(pr.FIX_SUBJECT_SUFFIX, self.read(os.path.join(WORKFLOWS, "roles", "role-defect-fixer.md")), "fixer writes the subject pr.py reads")
+            self.assertIn(gate, loop, "loop workflow and review_state.py agree on gate names")
+        self.assertIn(review_state.FIX_SUBJECT_SUFFIX, self.read(os.path.join(WORKFLOWS, "roles", "role-defect-fixer.md")), "fixer writes the subject review_state.py reads")
         # bs-run drives any workflow, so it must not name a built-in workflow's roles or flags.
         bs_run = self.read(os.path.join(WORKFLOWS, "skills", "bs-run", "SKILL.md"))
         for leaked in ("role-implementer.md", "role-defect-fixer.md", "role-verifier.md", "role-reviewer.md", "phase-implementer", "--triage-status", "--pass2-status", "--user-granted", "--auto", "bs-loop", "bs-exec"):

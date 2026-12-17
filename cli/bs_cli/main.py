@@ -7,7 +7,7 @@ import sys
 from bs_cli.engine import cmd_next
 from bs_cli.gate import cmd_gate
 from bs_cli.install import cmd_install
-from bs_cli.git_ops import cmd_branch, cmd_commit, cmd_diff, cmd_tree, cmd_verify, cmd_worktree
+from bs_cli.git_ops import cmd_branch, cmd_commit, cmd_diff, cmd_tree, cmd_worktree
 from bs_cli.plan import cmd_plan
 from bs_cli.pr import cmd_pr
 from bs_cli.prompts import cmd_prompt
@@ -16,6 +16,7 @@ from bs_cli.roles import cmd_role
 from bs_cli.scaffold import cmd_init, cmd_sync
 from bs_cli.schema import cmd_schema
 from bs_cli.util import BsError
+from bs_cli.verify import cmd_verify
 
 _ROOT_USAGE = """\
 Usage: bs [--json] <domain> <args...>

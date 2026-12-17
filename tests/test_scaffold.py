@@ -137,7 +137,7 @@ class SyncTests(BsTestCase):
         # A bootstrap checkout is recognized by its layout: only its AGENTS.md Part 1 is synced, never scaffold/ itself.
         boot = os.path.join(dev, "bootstrap")
         shutil.copytree(SCAFFOLD, os.path.join(boot, "scaffold"))
-        os.makedirs(os.path.join(boot, "workflows", "cli", "bs_cli"))
+        os.makedirs(os.path.join(boot, "cli", "bs_cli"))
         shutil.copyfile(os.path.join(REPO_DIR, "AGENTS.md"), os.path.join(boot, "AGENTS.md"))
 
         def names(cwd: str) -> dict[str, list[str]]:

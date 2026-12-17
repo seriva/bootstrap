@@ -13,7 +13,7 @@ import unittest
 from dataclasses import dataclass
 
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-CLI_DIR = os.path.join(REPO_DIR, "workflows", "cli")
+CLI_DIR = os.path.join(REPO_DIR, "cli")
 BS = os.path.join(CLI_DIR, "bs")
 
 # Isolate git from the user's config (hooks path, signing, identity).

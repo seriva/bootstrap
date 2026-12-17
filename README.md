@@ -320,8 +320,8 @@ It binds to `127.0.0.1` by default and refuses to start without `PASSWORD` (or `
 
 ```text
 bootstrap/
-├── workflows/          Everything `bs install` deploys machine-wide
-│   ├── cli/            Unified `bs` CLI (`install`, `init`, `sync`, `schema`, `next`, `prompt`, and git/plan/PR helpers)
+├── cli/                The `bs` CLI: workflow engine (`next`, `schema`, `prompt`), git/plan/PR helpers, and `install`, `init`, `sync`
+├── workflows/          Content the engine runs: flows, role briefs, skills, and shared docs
 │   ├── flows/          Co-located workflow folders (`<name>/workflow.json` + `rules.md`, plus `workflow.schema.json`)
 │   ├── roles/          Built-in worker role briefs (`role-*.md`)
 │   ├── skills/         Global slash commands (`bs-plan`, `bs-run`, `bs-task`, `bs-review`, `bs-probe`)

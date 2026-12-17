@@ -7,7 +7,7 @@ import os
 import shutil
 from typing import Any, Callable
 
-from bs_cli.util import CLI_DIR, PROVIDERS, BsError, _parse_env_file, load_paths, print_json
+from bs_cli.util import CLI_DIR, PROVIDERS, BsError, BsParser, _parse_env_file, load_paths, print_json
 
 _USAGE = """\
 Usage: bs install [--source <bootstrap-repo>]
@@ -138,7 +138,7 @@ class _Installer:
     # -- steps ---------------------------------------------------------------
 
     def install_cli(self) -> None:
-        cli_src = os.path.join(self.src, "cli")
+        cli_src = os.path.join(self.source, "cli")
         os.makedirs(self.cli_dest, exist_ok=True)
         shutil.copyfile(os.path.join(cli_src, "bs"), self.cli_bin)
         os.chmod(self.cli_bin, 0o755)
@@ -274,25 +274,18 @@ class _Installer:
 
 def _default_source() -> str:
     """The repo this bs runs from, else the one recorded at install time."""
-    here = os.path.dirname(os.path.dirname(CLI_DIR))
+    here = os.path.dirname(CLI_DIR)
     if os.path.isdir(os.path.join(here, "workflows", "skills")):
         return here
     return load_paths().get("source", "")
 
 
 def cmd_install(args: list[str], json_mode: bool = False) -> int:
-    source = ""
-    i = 0
-    while i < len(args):
-        if args[i] in ("-h", "--help"):
-            raise BsError(2, _USAGE, _NEXT)
-        if args[i] == "--source" and i + 1 < len(args):
-            source = args[i + 1]
-            i += 2
-            continue
-        raise BsError(2, f"bs install: unexpected argument: {args[i]}\n{_USAGE}", _NEXT)
-    source = os.path.realpath(source or _default_source())
-    for need in ("workflows/skills", "workflows/cli/bs_cli", "workflows/flows", "scaffold"):
+    parser = BsParser(_USAGE, _NEXT, prefix="bs install")
+    parser.add_argument("--source", default="")
+    opts, _ = parser.parse(args)
+    source = os.path.realpath(opts.source or _default_source())
+    for need in ("cli/bs_cli", "workflows/skills", "workflows/flows", "scaffold"):
         if not os.path.isdir(os.path.join(source, need)):
             raise BsError(2, f"bs install: {source} is not a bootstrap repo (no {need}/)", "pass --source <bootstrap-repo>, or run ./install.sh from the repo")
 
