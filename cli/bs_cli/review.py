@@ -16,32 +16,38 @@ from bs_cli.review_state import (
     review_ci,
     set_gate,
 )
-from bs_cli.util import BsError, BsParser, has_ref, print_json, repo_root, run_git, strip_md_wrappers
+from bs_cli.util import BsError, BsParser, print_json, repo_root, strip_md_wrappers
 
 _CHECK_USAGE = """\
-Usage: bs review check --pass <N> --base <ref> [--fix-shas <csv|none>] <reply-file>
+Usage: bs review check --pass <N> [--accept <item>]... <reply-file>
+       bs review followups <branch> <reply-file>...
        bs review state <branch>
        bs review get <branch>
-       bs review record <branch> [--fix-used] [--fix-sha <sha>]... [--pass <label>]... [--defer <item>]... [--keep-gate <item>]...
+       bs review record <branch> [--fix-used] [--fix-sha <sha>]... [--pass <label>]... [--accept <item>]...
        bs review set <branch> <GATE> <detail> [<report-file>]
        bs review ci <branch> <passes-run>
          (after `review set`; a BLOCKED_BY_DEFECTS gate is left as is and CI is not checked)
+check: reads a reviewer reply and decides the triage. SUMMARY (pass 1): clean | needs-fix | needs-decision
+  (a `(your call: ...)` item the user has not accepted); pass 2+: clean | blocked. --accept names an item the
+  user accepted (matched by its text); it no longer counts as Blocking.
+followups: appends every `### Follow-up` item to plans/follow-ups.md with the branch as provenance, skipping
+  items already there, and prints FOLLOW_UPS_ADDED=<n>. Commit the file afterwards.
 On a non-zero exit, the last stderr line is "next: <action>" for the caller."""
 
 _CHECK_NEXT = {
-    2: "fix the call (bs review check --pass <N> --base <ref> [--fix-shas <csv>] <reply-file>), then retry",
+    2: "fix the call (bs review check --pass <N> [--accept <item>]... <reply-file>), then retry",
     4: "read the child thread with t3_thread_read; if required sections are still missing, re-dispatch once, then report PENDING_REVIEW",
 }
 _REVIEW_NEXT_USAGE = "fix the call as the error or usage above says, then retry"
 
 # Headings `bs review check` requires; `bs prompt reviewer|verifier` repeats them as the prompt's last line.
-PASS1_SECTIONS = ("High", "Medium", "Low", "Out of Scope", "Verification Probes Run")
-PASSN_SECTIONS = ("Resolved", "Unresolved", "Verification Probes Run")
+PASS1_SECTIONS = ("Blocking", "Follow-up", "Nit", "Probes")
+PASSN_SECTIONS = ("Resolved", "Blocking", "Probes")
 
 HR_RE = re.compile(r"^(?:[-*_]\s*){3,}$")
 NONE_RE = re.compile(
-    r"^(?:none(?:\s+found)?|n/?a|nothing(?:\s+(?:unresolved|missed|found|to\s+report))?"
-    r"|no\s+(?:findings|items|issues|unresolved|missed|low|high|medium|out[- ]of[- ]scope)"
+    r"^(?:none(?:\s+found)?|n/?a|nothing(?:\s+(?:blocking|found|to\s+report))?"
+    r"|no\s+(?:findings|items|issues|blocking|follow-?ups?|nits?)"
     r"(?:\s+(?:items|findings|issues))?|\(none\)|—|-)\.?$",
     re.IGNORECASE,
 )
@@ -120,200 +126,140 @@ def parse_items(sections: dict[str, list[str]], name: str) -> list[str]:
     return [it for it in items if it and not _is_none(it)]
 
 
-def matched_files(item: str, candidates: list[str]) -> list[str]:
-    hits: list[str] = []
-    for path in candidates:
-        full_pat = r"(?<![A-Za-z0-9_./-])" + re.escape(path) + r"(?![A-Za-z0-9_./-])"
-        base = os.path.basename(path)
-        base_pat = r"(?<![A-Za-z0-9_./-])" + re.escape(base) + r"`?:"
-        if re.search(full_pat, item) or (len(base) >= 3 and re.search(base_pat, item)):
-            hits.append(path)
-    return hits
+def _norm(text: str) -> str:
+    return " ".join(text.lower().split())
 
 
-def has_decision_tag(item: str) -> bool:
-    low = item.lower()
-    return "(plan design:" in low or "(gate change:" in low
+def is_your_call(item: str) -> bool:
+    return "(your call:" in item.lower()
 
 
-def is_pre_existing(item: str) -> bool:
-    return "(pre-existing)" in item.lower() and not has_decision_tag(item)
-
-
-def check_review_reply(
-    top: str,
-    pass_num: int,
-    base: str,
-    reply_file: str,
-    fix_shas: str = "",
-) -> dict[str, Any]:
-    """Mechanically check a reviewer reply file against git diff/fix files."""
-    if pass_num <= 0 or not base or not reply_file:
+def check_review_reply(pass_num: int, reply_file: str, accepted: list[str] | None = None) -> dict[str, Any]:
+    """Parse a reviewer reply and decide its triage: what blocks, what the user must decide, what is a follow-up."""
+    if pass_num <= 0 or not reply_file:
         raise BsError(2, _CHECK_USAGE, _CHECK_NEXT[2])
     if not os.path.isfile(reply_file):
         raise BsError(2, f"bs review check: reply file not found: {reply_file}", _CHECK_NEXT[2])
-
-    if not has_ref(base, top, kind="tree"):
-        raise BsError(2, f"bs review check: unknown base ref: {base}", _CHECK_NEXT[2])
-
-    diff_res = run_git(["diff", "--name-only", f"{base}...HEAD"], cwd=top)
-    if diff_res.returncode != 0:
-        diff_res = run_git(["diff", "--name-only", base, "HEAD"], cwd=top)
-    if diff_res.returncode != 0:
-        raise BsError(
-            2,
-            diff_res.stderr.strip() or f"bs review check: git diff failed for base: {base}",
-            _CHECK_NEXT[2],
-        )
-    diff_files = sorted({ln.strip() for ln in diff_res.stdout.splitlines() if ln.strip()})
-
-    fix_files_set: set[str] = set()
-    if fix_shas and fix_shas != "none":
-        for raw_sha in fix_shas.split(","):
-            sha = "".join(raw_sha.split())
-            if not sha:
-                continue
-            if not has_ref(sha, top, kind="commit"):
-                raise BsError(2, f"bs review check: unknown fix commit: {sha}", _CHECK_NEXT[2])
-            show_res = run_git(["show", "--name-only", "--format=", sha], cwd=top)
-            if show_res.returncode != 0:
-                raise BsError(
-                    2,
-                    show_res.stderr.strip() or f"bs review check: git show failed for commit: {sha}",
-                    _CHECK_NEXT[2],
-                )
-            for ln in show_res.stdout.splitlines():
-                if ln.strip():
-                    fix_files_set.add(ln.strip())
-    fix_files = sorted(fix_files_set)
-
     with open(reply_file, "r", encoding="utf-8") as f:
         text = f.read()
 
-    required = list(PASS1_SECTIONS if pass_num == 1 else PASSN_SECTIONS)
     sections = parse_sections(text)
-    missing = [h for h in required if h.lower() not in sections]
+    missing = [h for h in (PASS1_SECTIONS if pass_num == 1 else PASSN_SECTIONS) if h.lower() not in sections]
     if missing:
-        raise BsError(
-            4,
-            f"bs review check: missing required section(s): {', '.join(missing)}",
-            _CHECK_NEXT[4],
-        )
+        raise BsError(4, f"bs review check: missing required section(s): {', '.join(missing)}", _CHECK_NEXT[4])
 
     non_empty_lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     lgtm = bool(non_empty_lines and strip_md_wrappers(non_empty_lines[-1]) == "LGTM")
 
-    decisions: list[tuple[str, str]] = []
-    pre_existing: list[str] = []
-    suspects: list[tuple[str, str, list[str]]] = []
+    wanted = [_norm(a) for a in accepted or [] if a.strip()]
 
-    def extract_decisions(items: list[str]) -> None:
-        for it in items:
-            low = it.lower()
-            if "(plan design:" in low:
-                decisions.append(("plan-design", it))
-            if "(gate change:" in low:
-                decisions.append(("gate-change", it))
+    def is_accepted(item: str) -> bool:
+        # One direction only: the accepted text must sit inside the item. A short item inside a longer
+        # accepted text is a different finding and must still block.
+        n = _norm(item)
+        return any(a in n for a in wanted)
+
+    blocking_all = parse_items(sections, "Blocking")
+    accepted_items = [b for b in blocking_all if is_accepted(b)]
+    blocking = [b for b in blocking_all if not is_accepted(b)]
+    your_call = [b for b in blocking if is_your_call(b)]
+    follow_ups = parse_items(sections, "Follow-up")
+    nits = parse_items(sections, "Nit")
 
     if pass_num == 1:
-        high = parse_items(sections, "High")
-        medium = parse_items(sections, "Medium")
-        low = parse_items(sections, "Low")
-        oos = parse_items(sections, "Out of Scope")
-        extract_decisions(high + medium)
-        pre_existing.extend(it for it in (high + medium) if is_pre_existing(it))
-        actionable = [it for it in (high + medium) if not is_pre_existing(it)]
-        for sec_name, sec_items in (("Low", low), ("Out of Scope", oos)):
-            for it in sec_items:
-                hits = matched_files(it, diff_files)
-                if hits:
-                    suspects.append((sec_name, it, hits))
-        if decisions or suspects:
-            summary = "needs-triage"
-        elif actionable:
-            summary = "needs-fix"
-        else:
-            summary = "clean"
-        kv: dict[str, Any] = {
-            "PASS": pass_num,
-            "LGTM": lgtm,
-            "HIGH": len(high),
-            "MEDIUM": len(medium),
-            "LOW": len(low),
-            "OUT_OF_SCOPE": len(oos),
-            "DECISION_COUNT": len(decisions),
-            "PRE_EXISTING_COUNT": len(pre_existing),
-            "SUSPECT_OWNED_COUNT": len(suspects),
-            "SUMMARY": summary,
-        }
+        summary = "needs-decision" if your_call else "needs-fix" if blocking else "clean"
     else:
-        unresolved = parse_items(sections, "Unresolved")
-        missed = parse_items(sections, "Missed")
-        oos = parse_items(sections, "Out of Scope")
-        extract_decisions(unresolved + missed)
-        pre_existing.extend(it for it in missed if is_pre_existing(it))
-        actionable_missed = [it for it in missed if not is_pre_existing(it)]
-        target_files = fix_files if (pass_num >= 3 and fix_files) else sorted(set(diff_files) | set(fix_files))
-        for it in oos:
-            hits = matched_files(it, target_files)
-            if hits:
-                suspects.append(("Out of Scope", it, hits))
-        if unresolved:
-            summary = "blocked"
-        elif suspects:
-            summary = "needs-triage"
-        elif actionable_missed:
-            summary = "missed"
-        else:
-            summary = "clean"
-        kv = {
-            "PASS": pass_num,
-            "LGTM": lgtm,
-            "UNRESOLVED": len(unresolved),
-            "MISSED": len(missed),
-            "OUT_OF_SCOPE": len(oos),
-            "DECISION_COUNT": len(decisions),
-            "PRE_EXISTING_COUNT": len(pre_existing),
-            "SUSPECT_OWNED_COUNT": len(suspects),
-            "SUMMARY": summary,
-        }
-
-    return {
-        "fields": kv,
-        "decisions": decisions,
-        "pre_existing": pre_existing,
-        "suspects": suspects,
+        summary = "blocked" if blocking else "clean"
+    fields: dict[str, Any] = {
+        "PASS": pass_num,
+        "LGTM": lgtm,
+        "BLOCKING": len(blocking),
+        "YOUR_CALL": len(your_call),
+        "ACCEPTED": len(accepted_items),
+        "FOLLOW_UP": len(follow_ups),
+        "NIT": len(nits),
+        "SUMMARY": summary,
     }
+    return {"fields": fields, "blocking": blocking, "your_call": your_call, "accepted": accepted_items, "follow_ups": follow_ups}
+
+
+LEDGER_ENTRY_RE = re.compile(r"^\s*[-*]\s+(.*?)\s*$")
+BRANCH_SUFFIX_RE = re.compile(r"\s*\([^()\s]+\)$")
+
+
+def _ledger_entries(text: str) -> set[str]:
+    """Normalized ledger entries, each with and without a trailing `(<branch>)`, for exact duplicate checks."""
+    entries: set[str] = set()
+    for line in text.splitlines():
+        m = LEDGER_ENTRY_RE.match(line)
+        if m:
+            entries.add(_norm(m.group(1)))
+            entries.add(_norm(BRANCH_SUFFIX_RE.sub("", m.group(1))))
+    return entries
+
+
+def record_followups(top: str, branch: str, reply_files: list[str]) -> list[str]:
+    """Append each reply's `### Follow-up` items to plans/follow-ups.md; returns the items added."""
+    items: list[str] = []
+    for path in reply_files:
+        if not os.path.isfile(path):
+            raise BsError(2, f"bs review followups: reply file not found: {path}", _REVIEW_NEXT_USAGE)
+        with open(path, "r", encoding="utf-8") as f:
+            items += parse_items(parse_sections(f.read()), "Follow-up")
+    ledger = os.path.join(top, "plans", "follow-ups.md")
+    existing = ""
+    if os.path.isfile(ledger):
+        with open(ledger, "r", encoding="utf-8") as f:
+            existing = f.read()
+    seen = _ledger_entries(existing)
+    added: list[str] = []
+    for item in items:
+        if _norm(item) in seen:
+            continue
+        seen.add(_norm(item))
+        added.append(item)
+    if added:
+        os.makedirs(os.path.dirname(ledger), exist_ok=True)
+        text = existing if existing else "# Follow-ups\n"
+        if not text.endswith("\n"):
+            text += "\n"
+        text += "".join(f"- {item} ({branch})\n" for item in added)
+        with open(ledger, "w", encoding="utf-8") as f:
+            f.write(text)
+    return added
 
 
 def _cmd_check(args: list[str], json_mode: bool) -> int:
     parser = BsParser(_CHECK_USAGE, _CHECK_NEXT[2])
     parser.add_argument("--pass", dest="pass_str", default="")
-    parser.add_argument("--base", default="")
-    parser.add_argument("--fix-shas", default="")
+    parser.add_argument("--accept", action="append", default=[])
     parser.add_argument("reply_file", nargs="?", default="")
     opts, _ = parser.parse(args)
-    pass_str, base, fix_shas, reply_file = opts.pass_str, opts.base, opts.fix_shas, opts.reply_file
-
-    if not re.fullmatch(r"[0-9]+", pass_str) or int(pass_str) == 0 or not base or not reply_file:
+    if not re.fullmatch(r"[0-9]+", opts.pass_str) or int(opts.pass_str) == 0 or not opts.reply_file:
         parser.error("")
 
-    top = repo_root(prefix="bs review check", next_action=_CHECK_NEXT[2])
-    res = check_review_reply(top, int(pass_str), base, reply_file, fix_shas=fix_shas)
+    res = check_review_reply(int(opts.pass_str), opts.reply_file, accepted=opts.accept)
     if json_mode:
         print_json(res)
+        return 0
+    lines = [f"{k}={('true' if v else 'false') if isinstance(v, bool) else v}" for k, v in res["fields"].items()]
+    lines += [f"YOUR_CALL: {it}" for it in res["your_call"]]
+    lines += [f"BLOCKING: {it}" for it in res["blocking"] if it not in res["your_call"]]
+    lines += [f"ACCEPTED: {it}" for it in res["accepted"]]
+    lines += [f"FOLLOW_UP: {it}" for it in res["follow_ups"]]
+    print("\n".join(lines))
+    return 0
+
+
+def _cmd_followups(args: list[str], json_mode: bool) -> int:
+    if len(args) < 2 or not args[0] or args[0].startswith("-") or any(a.startswith("-") for a in args[1:]):
+        raise BsError(2, _CHECK_USAGE, _REVIEW_NEXT_USAGE)
+    top = repo_root(prefix="bs review followups", next_action=_REVIEW_NEXT_USAGE)
+    added = record_followups(top, args[0], args[1:])
+    if json_mode:
+        print_json({"added": added})
     else:
-        lines: list[str] = []
-        for k, v in res["fields"].items():
-            val = ("true" if v else "false") if isinstance(v, bool) else str(v)
-            lines.append(f"{k}={val}")
-        for kind, it in res["decisions"]:
-            lines.append(f"DECISION {kind}: {it}")
-        for it in res["pre_existing"]:
-            lines.append(f"PRE_EXISTING: {it}")
-        for sec_name, it, hits in res["suspects"]:
-            lines.append(f"SUSPECT_OWNED {sec_name}: {it} (touches {','.join(hits)})")
-        print("\n".join(lines))
+        print("\n".join([f"FOLLOW_UPS_ADDED={len(added)}", *(f"ADDED: {it}" for it in added)]))
     return 0
 
 
@@ -325,6 +271,9 @@ def cmd_review(args: list[str], json_mode: bool = False) -> int:
 
     if sub == "check":
         return _cmd_check(rest, json_mode=json_mode)
+
+    if sub == "followups":
+        return _cmd_followups(rest, json_mode=json_mode)
 
     if sub == "state":
         if len(rest) != 1 or not rest[0] or rest[0].startswith("-"):

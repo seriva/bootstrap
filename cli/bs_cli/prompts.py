@@ -30,8 +30,7 @@ Usage: bs prompt <role> [options]
   --findings-file <path>   File containing findings for fixer / verifier / custom role
   --extra-file <path>      Optional file with verbatim sightings / deviations / prior attempts
   --fix-shas <csv>         Explicit fix commit SHAs for verifier (else read from PR state)
-  --deferred <item>        Repeatable deferred item (supplements/overrides PR state)
-  --kept-gate <item>       Repeatable kept gate change (supplements/overrides PR state)
+  --accept <item>          Repeatable item the user accepted (added to those in the PR state)
   --var <key=value>        Repeatable custom field line included in rendered prompt
   --no-pr-state            Do not query `gh` for PR triage state in verifier prompt
   --host <provider>        Host provider (agy|claude|codex|pi) to resolve skill paths
@@ -186,13 +185,13 @@ def build_prompt(role: str, opts: dict[str, Any]) -> str:
             "  ```",
         ]
         body = _append_vars_and_extra(lines, extra, opts.get("vars"))
-        return body + "\n" + _reply_format(PASS1_SECTIONS, ", and end with `LGTM` when `### High` and `### Medium` are empty")
+        return body + "\n" + _reply_format(PASS1_SECTIONS, ", and end with `LGTM` when `### Blocking` is empty")
 
     if role == "fixer":
         if not branch or not base:
             raise BsError(2, "bs prompt fixer: requires --branch and --base", _PROMPT_NEXT)
         rb = _remote_base(base, repo)
-        findings_block = findings or "(paste Pass 1 High/Medium findings)"
+        findings_block = findings or "(paste the Blocking findings)"
         lines = [
             f"You are a dispatched fresh-context worker (Defect Fixer); do not spawn or dispatch any subagents. Read `{role_doc}` and follow it.",
             f"- `TARGET_REPO`: `{repo}`",
@@ -209,27 +208,17 @@ def build_prompt(role: str, opts: dict[str, Any]) -> str:
         pass_num = opts.get("pass_num", 2) or 2
 
         pr_fix_shas: list[str] = []
-        pr_deferred: list[str] = []
-        pr_kept_gate: list[str] = []
+        accepted_items: list[str] = []
         if not opts.get("no_pr_state"):
-            body = _fetch_body(branch, cwd=repo)
-            st, _ = load_state(body)
+            st, _ = load_state(_fetch_body(branch, cwd=repo))
             pr_fix_shas = st["fix_shas"]
-            pr_deferred = st["deferred"]
-            pr_kept_gate = st["gate_changes_kept"]
+            accepted_items = list(st["accepted"])
+        for item in opts.get("accepted", []):
+            if item not in accepted_items:
+                accepted_items.append(item)
 
         fix_shas_val = opts.get("fix_shas", "") or (",".join(pr_fix_shas) if pr_fix_shas else "none")
-        deferred_items = list(pr_deferred)
-        for d in opts.get("deferred", []):
-            if d not in deferred_items:
-                deferred_items.append(d)
-        kept_gate_items = list(pr_kept_gate)
-        for kg in opts.get("kept_gate", []):
-            if kg not in kept_gate_items:
-                kept_gate_items.append(kg)
-
-        deferred_str = "; ".join(deferred_items) if deferred_items else "none"
-        kept_gate_str = "; ".join(kept_gate_items) if kept_gate_items else "none"
+        accepted_str = "; ".join(accepted_items) if accepted_items else "none"
         findings_block = findings or "none"
         extra_block = extra or "none"
 
@@ -239,14 +228,13 @@ def build_prompt(role: str, opts: dict[str, Any]) -> str:
             f"- `WORKING_BRANCH`: `{branch}`, `BASE`: `{rb}`",
             f"- Findings to verify:\n{findings_block}",
             f"- Fix commits: `{fix_shas_val}`",
-            f"- Gate changes the user kept: {kept_gate_str}",
-            f"- Deferred: {deferred_str}",
+            f"- Accepted by the user (never Blocking): {accepted_str}",
             f"- `Defect Fixer` `### Side Sightings`, `### Unconfirmed`, `### Tests Changed`, and `### Gate Changes`: {extra_block}",
             f"- `PROBE_SKILL`: `{probe_skill}`",
         ]
         body = _append_vars_and_extra(lines, "", opts.get("vars"))
         return body + "\n" + _reply_format(
-            PASSN_SECTIONS, "; add `### Missed`, `### Out of Scope`, or `### Unconfirmed` only when they have items"
+            PASSN_SECTIONS, "; add `### Follow-up` or `### Unconfirmed` only when they have items, and end with `LGTM` when `### Blocking` is empty"
         )
 
     # Generic custom role prompt (resolved from .bootstrap/roles/role-<name>.md or shared docs)
@@ -276,7 +264,7 @@ def cmd_prompt(args: list[str], json_mode: bool = False) -> int:
 
     role = args[0]
     rest = args[1:]
-    opts: dict[str, Any] = {"deferred": [], "kept_gate": [], "vars": {}, "no_pr_state": False}
+    opts: dict[str, Any] = {"accepted": [], "vars": {}, "no_pr_state": False}
     val_flags = {
         "--repo": "repo",
         "--branch": "branch",
@@ -299,8 +287,7 @@ def cmd_prompt(args: list[str], json_mode: bool = False) -> int:
     for flag, key in val_flags.items():
         parser.add_argument(flag, dest=key)
     parser.add_argument("--pass", dest="pass_num", action="append", default=[])
-    parser.add_argument("--defer", dest="deferred", action="append", default=[])
-    parser.add_argument("--keep-gate", dest="kept_gate", action="append", default=[])
+    parser.add_argument("--accept", dest="accepted", action="append", default=[])
     parser.add_argument("--var", dest="vars", action="append", default=[])
     parser.add_argument("--no-pr-state", action="store_true")
     parsed, _ = parser.parse(rest)
@@ -309,9 +296,9 @@ def cmd_prompt(args: list[str], json_mode: bool = False) -> int:
         parser.error("")
     if parsed.pass_num:
         opts["pass_num"] = int(parsed.pass_num[-1])
-    if any(not item.strip() for item in parsed.deferred + parsed.kept_gate):
+    if any(not item.strip() for item in parsed.accepted):
         parser.error("")
-    opts["deferred"], opts["kept_gate"] = parsed.deferred, parsed.kept_gate
+    opts["accepted"] = parsed.accepted
     for var in parsed.vars:
         k, sep, v = var.partition("=")
         if not sep or not k.strip():

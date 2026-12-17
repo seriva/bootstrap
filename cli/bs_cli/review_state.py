@@ -29,7 +29,7 @@ VALID_GATES = {"PASSED", "BLOCKED_BY_DEFECTS", "BLOCKED_BY_CI"}
 _REVIEW_STATE_USAGE = """\
 Usage: bs review state <branch>
        bs review get <branch>
-       bs review record <branch> [--fix-used] [--fix-sha <sha>]... [--pass <label>]... [--defer <item>]... [--keep-gate <item>]...
+       bs review record <branch> [--fix-used] [--fix-sha <sha>]... [--pass <label>]... [--accept <item>]...
        bs review set <branch> <GATE> <detail> [<report-file>]
        bs review ci <branch> <passes-run>
          (after `review set`; a BLOCKED_BY_DEFECTS gate is left as is and CI is not checked)
@@ -48,8 +48,7 @@ def default_state() -> dict[str, Any]:
         "fix_used": False,
         "fix_shas": [],
         "passes": [],
-        "deferred": [],
-        "gate_changes_kept": [],
+        "accepted": [],
     }
 
 
@@ -73,11 +72,14 @@ def load_state(body: str) -> tuple[dict[str, Any], re.Match[str] | None]:
     if not isinstance(fix_used, bool):
         raise BsError(4, "bs review: corrupted 'fix_used' field in state block", _REVIEW_NEXT[4])
     st["fix_used"] = fix_used
-    for key in ("fix_shas", "passes", "deferred", "gate_changes_kept"):
+    # "deferred" and "gate_changes_kept" are what earlier versions stored for items the user accepted.
+    for key, target in (("fix_shas", "fix_shas"), ("passes", "passes"), ("accepted", "accepted"), ("deferred", "accepted"), ("gate_changes_kept", "accepted")):
         val = data.get(key, [])
         if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
             raise BsError(4, f"bs review: corrupted '{key}' field in state block", _REVIEW_NEXT[4])
-        st[key] = list(val)
+        for item in val:
+            if item not in st[target]:
+                st[target].append(item)
     return st, m
 
 
@@ -97,16 +99,7 @@ def format_state(st: dict[str, Any]) -> str:
         f"FIX_SHAS={','.join(st['fix_shas']) if st['fix_shas'] else 'none'}",
         f"PASSES={', '.join(st['passes']) if st['passes'] else 'none'}",
     ]
-    if st["deferred"]:
-        for item in st["deferred"]:
-            lines.append(f"DEFERRED {item}")
-    else:
-        lines.append("DEFERRED none")
-    if st["gate_changes_kept"]:
-        for item in st["gate_changes_kept"]:
-            lines.append(f"KEPT_GATE {item}")
-    else:
-        lines.append("KEPT_GATE none")
+    lines += [f"ACCEPTED {item}" for item in st["accepted"]] or ["ACCEPTED none"]
     return "\n".join(lines)
 
 
@@ -269,7 +262,7 @@ def record_state(branch: str, opts: list[str], cwd: str | None = None) -> dict[s
 
     parser = BsParser("", _REVIEW_NEXT[2], prefix="bs review record")
     parser.add_argument("--fix-used", action="store_true")
-    lists = {"--fix-sha": "fix_shas", "--pass": "passes", "--defer": "deferred", "--keep-gate": "gate_changes_kept"}
+    lists = {"--fix-sha": "fix_shas", "--pass": "passes", "--accept": "accepted"}
     for flag, key in lists.items():
         parser.add_argument(flag, dest=key, action="append", default=[])
     parsed, _ = parser.parse(opts)

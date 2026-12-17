@@ -5,9 +5,16 @@ Shared conventions referenced by all `bs-*` skills and role briefs. Writer rules
 ## Terms
 Every `bs-*` doc and role brief uses these words and placeholders in exactly this sense.
 - **Notation**: `$VAR` is a value from your prompt or an earlier step (`$TARGET_REPO`, `$WORKING_BRANCH`, `$BASE_BRANCH`, `$PLAN_FILE`; prompts name them without `$`). `<…>` is a value you fill in; `<BASE>` is the ref diffed against (`origin/$BASE_BRANCH` in workflows).
-- **Owned**: a defect whose repro runs through a function the diff adds or changes, or through newly written code in a file the diff creates. A function moved from another file with no line edited is not owned (`git blame -s -C5 -C5 <BASE>..HEAD -- <file>` prints each of its lines with a leading `^`). Reviewers judge against the diff under review. Writers take it as `git diff "$(git merge-base "origin/$BASE_BRANCH" HEAD)"`, which includes uncommitted edits; standalone `/bs-task` uses `git diff HEAD` plus its task commits.
-- **Behavioural**: wrong output, crash, broken build, valid input rejected, or invalid input accepted. Anything else (naming, comments, dead code, style) is a nit.
-- **Pre-existing**: fails the same way on `<BASE>` and lies outside the bug or feature the task or plan targets. An incomplete sibling of that bug or feature is never pre-existing.
+- **Writer diff**: what a writer's own changes are: `git diff "$(git merge-base "origin/$BASE_BRANCH" HEAD)"`, which includes uncommitted edits; standalone `/bs-task` uses `git diff HEAD` plus its task commits. Reviewers judge the diff under review.
+- **Behavioural**: wrong output, crash, broken build, valid input rejected, or invalid input accepted.
+- **Blocking**: a reproduced problem this diff must not ship with. Any one of:
+  1. **Caused by the diff**: it fails on the diff but not the same way on `<BASE>` (new, or worse than before).
+  2. **Part of the task**: it is in the bug or feature the task or plan sets out to fix or build, even if `<BASE>` fails too. Another path to the same bug, or a case the feature misses, counts.
+  3. **Release problem**: a **People docs** (conventions-core) violation or false claim in changed docs; a breaking change without a `**Breaking:**` changelog entry and a documented remedy; a test invariant the code still has that no test covers any more; or a **Gate change**.
+- **Follow-up**: a reproduced **Behavioural** defect that is not **Blocking**: it fails the same way on `<BASE>` and lies outside the task. It goes to `plans/follow-ups.md`, not into this diff.
+- **Nit**: anything else worth saying that is not **Behavioural** (naming, comments, dead code, style, wording). It stays in the PR body.
+- **Not a defect**: a repro whose input the language, spec, or reference tool itself rejects (e.g. a program the reference compiler refuses). Never reported as a finding.
+- **Your call**: a **Blocking** item the user may accept instead of fixing, tagged in the finding: `(your call: plan design: <quote from the plan>)` when the plan prescribes the behaviour, or `(your call: gate change: <file>: <what it stops checking>)` for a **Gate change**.
 - **Clean tree**: `git status --porcelain` prints nothing. Dirty → stop and list the paths; never stash, discard, or commit them.
 - **Gate change**: a change that makes a gate check less: lint or format rules and excludes, quality baselines (e.g. a re-saved `sentrux gate`), coverage or size thresholds, hook or CI config, and skipped or disabled checks.
 - **Base checkout**: to run anything on `<BASE>` (or another revision), `"{{BS_CLI}}" worktree add "<BASE>" base` prints a detached checkout dir; install deps there per **Dependencies** if needed, then `"{{BS_CLI}}" worktree remove <dir>`. Never check another revision out into the working tree.
@@ -58,26 +65,19 @@ Follow **Audiences** (AGENTS.md), **Changelog** (AGENTS.md), and **Docs** (AGENT
 ## Follow-ups
 **Same root, same fix**: **Scope** (AGENTS.md), where a mechanism the current diff changes counts as the one being fixed.
 
-**What goes in the ledger**:
-- Real bugs outside the diff's scope (`### Out of Scope`).
-- **Not a defect**: a repro whose input the language, spec, or reference tool itself rejects (e.g. a program the reference compiler refuses); never ledgered, deferred, or filed as a finding.
-- Unfixed **Behavioural** `### Low` items.
-- Do not fix these here per **Scope** (AGENTS.md), and do not leave them only in a PR body.
-- Pure style or wording nits stay in the PR body only.
+**What goes in the ledger**: every **Follow-up** (conventions-core), never fixed in this diff per **Scope** (AGENTS.md). **Nit** items stay in the PR body; **Not a defect** goes nowhere.
 
 **How to record**:
-- Append to `$TARGET_REPO/plans/follow-ups.md` (create it with `# Follow-ups` if missing):
-  ```markdown
-  - **<Area>:** <defect in one sentence>. Repro: `<snippet or command>` → got `<actual>`, want `<expected>`. (<PR #N or branch>, <plan-slug Phase N | standalone>)
-  ```
-- Same root as an existing entry (the same mechanism, even with a different repro or symptom) → append the new repro and its provenance to that entry instead of adding a line.
+- Write each one as `**<Area>:** <defect in one sentence>. Repro: `<snippet or command>` → got `<actual>`, want `<expected>`.`
+- Reviewers list them under `### Follow-up`; the orchestrator runs `"{{BS_CLI}}" review followups <branch> <reply.md>...`, which appends them to `$TARGET_REPO/plans/follow-ups.md` with the branch as provenance.
+- By hand (standalone `/bs-task`): append `- <entry> (<branch>, <plan-slug Phase N | standalone>)` to that file (create it with `# Follow-ups` if missing).
 - An entry ending ` — deferred (…): <reason>` was deferred by the user in `/bs-plan follow-ups`; leave it as is.
 
 **Side sightings** (defects you notice while working):
-1. **Owned**: not a sighting but your task (**Same root, same fix**). Only a probe showing the defect does not pass through your change makes it item 2.
+1. **Blocking** for your **Writer diff**: not a sighting but your task (**Same root, same fix**). Only a probe showing it fails the same way on `<BASE>` and lies outside your task makes it item 2.
    - Probe it, and fix it if it reproduces.
    - Never return it as a guess, "not probed", "rare edge", or "path I didn't change", and never defer it.
-   - **Before your final gate**, check every suspected defect you would report under `### Side Sightings` or `### Unconfirmed`, or that is behind a `### Deviations` entry, against **Owned**.
+   - **Before your final gate**, check every suspected defect you would report under `### Side Sightings` or `### Unconfirmed`, or that is behind a `### Deviations` entry, against **Blocking**.
 2. **Any other defect**: isolate a one-line repro with `/bs-probe` before returning (at most two quick probes; do not debug or fix it).
    - Standalone `/bs-task`: record confirmed ones in the ledger above.
    - Dispatched writers: list them under `### Side Sightings` in your reply (repro + mechanism) for the review to classify.

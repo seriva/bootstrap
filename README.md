@@ -105,7 +105,7 @@ flowchart TD
     end
 
     EP -->|"All phases done"| Final["Final PR into main<br/>You review & merge"]
-    DL -->|"Unresolved after pass 2"| Human["Draft PR, you step in"]
+    DL -->|"Still blocking after pass 2"| Human["Draft PR, you step in"]
     Human -.->|"Resolved: re-run /bs-run exec"| EP
     DL -.->|"Logs out-of-scope bugs"| FU["plans/follow-ups.md"]
     FU -.->|"Schedule later with /bs-plan follow-ups"| DP
@@ -119,7 +119,7 @@ flowchart TD
 | `/bs-run local-loop` | Same fresh-context TDD + 2-pass review flow locally without `git push`, `gh`, or a PR | Tested, reviewed local branch |
 | `/bs-run <name>` | Running your own global or per-repo workflow schema | Executes custom workflows end to end |
 | `/bs-task` | Single-task TDD edit on your current branch (works with uncommitted edits; no PR) | Verified local changes |
-| `/bs-review` | Code review of uncommitted changes, a branch range, or a PR | `High`, `Medium`, `Low`, `Out of Scope` report |
+| `/bs-review` | Code review of uncommitted changes, a branch range, or a PR | `Blocking`, `Follow-up`, and `Nit` report |
 | `/bs-probe` | Read-only debugging to confirm root cause before changing files | Root cause, repro, and affected callers |
 
 Agents never commit on their own. Invoking `/bs-run` grants permission to branch, commit, push, and manage PRs according to that workflow.
@@ -149,8 +149,8 @@ If your working tree is dirty, `/bs-run exec` stops and lists the files instead 
 Runs inside **T3 Code** using separate fresh-context workers so the reviewer never shares the implementer's context:
 
 1. Creates a `<type>/<task-slug>` branch if you start on `main`, runs a fresh implementer with TDD, and verifies commits and gates.
-2. Runs an independent Pass 1 review backed by runnable probes. Real blocking issues get up to one automatic fix turn and a fresh Pass 2 check; unresolved defects stop and leave the PR in Draft.
-3. Logs unrelated bugs in `plans/follow-ups.md` with repros instead of expanding the diff. It still asks you before keeping weakened checks or deferring newly introduced bugs.
+2. Runs an independent Pass 1 review backed by runnable probes, which sorts every finding three ways. **Blocking**: the diff caused it, it is part of what the task set out to do, or it is a release problem (wrong docs, an undocumented breaking change, lost test coverage, a weakened check). **Follow-up**: a real bug that fails the same way without this change. **Nit**: style and wording. Blocking findings get one automatic fix turn and a fresh Pass 2 check; anything still blocking stops and leaves the PR in Draft.
+3. Logs follow-ups in `plans/follow-ups.md` with repros instead of expanding the diff, and keeps nits in the PR description. It asks you once before accepting anything the plan prescribed or any weakened check instead of fixing it.
 4. `loop` pushes, opens a Draft PR, writes the review report, and waits for GitHub CI before marking it ready. `local-loop` skips `git push` and `gh` and finishes on your local branch.
 
 ```text

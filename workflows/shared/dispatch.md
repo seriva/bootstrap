@@ -22,7 +22,7 @@ Providers: `claude`, `agy`, `codex`, `pi`, or `host` (= `HOST_PROVIDER`).
 ### Verify
 1. **Notify**: before dispatching, print `> 🤖 **Dispatching <Role>** to <provider> (<model>). Waiting for completion...` and note the time (`date +%s`). For writers (`Implementer`, `Defect Fixer`), also note `PRE_WORK_SHA="$(git rev-parse HEAD)"`.
 2. **Echo** (concise; the child thread and PR body keep the details): under `### 🤖 <Role> Output (<provider>, <M> min)`:
-   - Reviews: verdict, every `High`/`Medium`/`Unresolved`/`Missed` finding, `Out of Scope` one-liners, and a probe count.
+   - Reviews: verdict, every `Blocking` finding (with its `(your call: …)` tag), `Follow-up` one-liners, and a probe count.
    - Implementation or fix: commit hashes + one-line summaries, gate line, and any `### Deviations`, `### Side Sightings`, `### Unconfirmed`, `### Tests Changed`, and `### Gate Changes`.
 3. **Check implementer and `Defect Fixer` commits** via `"{{BS_CLI}}" verify commits`:
    - Pass the real final reply: a reply that looks cut off or yielded early (e.g. `"Waiting for …"`, no gate line, sections split across messages) → read the child thread (`t3_thread_read`) first. The same holds for reviews (step 4).

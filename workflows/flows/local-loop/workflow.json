@@ -57,11 +57,11 @@
           "set": { "REVIEW_STATUS": "PASSED" }
         },
         {
-          "trigger": "pass2_unresolved",
+          "trigger": "pass2_blocked",
           "target": "blocked_by_defects",
-          "when": { "pass2_status": "unresolved" },
+          "when": { "pass2_status": "blocked" },
           "set": {
-            "blocked_next": "Pass 2+ left unresolved defects on local branch `{branch}`; report findings and stop without pushing"
+            "blocked_next": "Pass 2+ left Blocking findings on local branch `{branch}`; report findings and stop without pushing"
           }
         },
         {
@@ -148,7 +148,7 @@
       "verify": "readonly",
       "rules_ref": "rules.md#pass1-review",
       "next_cmd": "\"{cli}\" prompt reviewer --base \"{base_ref}\" --target \"git diff {base_ref}...HEAD\" --pass 1{plan_flag}",
-      "next": "dispatch Code Reviewer (Pass 1) via delegate_task using NEXT_CMD, run `review check --pass 1`, and re-run `next` with `--fact review_status=<clean|needs-fix>`",
+      "next": "dispatch Code Reviewer (Pass 1) via delegate_task using NEXT_CMD, run `review check --pass 1 <reply.md>` (settle any YOUR_CALL items with the user first, per the rules), and re-run `next` with `--fact review_status=<SUMMARY>`",
       "transitions": [
         {
           "trigger": "reviewer_unreachable",
@@ -194,7 +194,7 @@
         "FIX_SHAS": "{fix_shas}"
       },
       "next_cmd": "\"{cli}\" prompt verifier --branch \"{branch}\" --base \"{base_ref}\" --pass 2 --no-pr-state --fix-shas \"{fix_shas}\" --findings-file <findings.md>",
-      "next": "dispatch Code Reviewer (Pass 2, terminal) via delegate_task using NEXT_CMD, run `review check --pass 2`, and re-run `next` with `--fact pass2_status=<clean|unresolved>`",
+      "next": "dispatch Code Reviewer (Pass 2, terminal) via delegate_task using NEXT_CMD, run `review check --pass 2 --accept \"<item>\"... <reply.md>`, and re-run `next` with `--fact pass2_status=<SUMMARY>`",
       "transitions": [
         {
           "trigger": "reviewer_unreachable",
@@ -208,11 +208,11 @@
           "set": { "REVIEW_STATUS": "PASSED" }
         },
         {
-          "trigger": "pass2_unresolved",
+          "trigger": "pass2_blocked",
           "target": "blocked_by_defects",
-          "when": { "pass2_status": "unresolved" },
+          "when": { "pass2_status": "blocked" },
           "set": {
-            "blocked_next": "Pass 2+ left unresolved defects on local branch `{branch}`; report findings and stop without pushing"
+            "blocked_next": "Pass 2+ left Blocking findings on local branch `{branch}`; report findings and stop without pushing"
           }
         },
         { "trigger": "pass2_done", "target": "done" }
@@ -222,7 +222,7 @@
       "description": "Local implementation, verification gate, and fresh review completed.",
       "action": "stop",
       "terminal": true,
-      "next": "report verified local branch `{branch}`, review verdict, and any remaining follow-ups (never push or open a PR; for another task on this branch pass `--fact since={head_short}` or start a fresh branch from `{base}`)"
+      "next": "run `\"{cli}\" review followups \"{branch}\" <reply.md>...` with every review reply and, if it added any, commit `docs(<scope>): record review follow-ups` via `\"{cli}\" commit`; then report verified local branch `{branch}`, the review verdict, and the follow-ups recorded (never push or open a PR; for another task on this branch pass `--fact since={head_short}` or start a fresh branch from `{base}`)"
     },
     "blocked_by_defects": {
       "description": "Stopped locally due to unresolved defects or red gate.",

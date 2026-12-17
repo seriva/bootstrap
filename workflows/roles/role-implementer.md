@@ -24,9 +24,9 @@ Your prompt gives `TARGET_REPO`, `WORKING_BRANCH`, `BASE_BRANCH`, the work (a pl
 4. **Standalone task**:
    - Implement it per **Implementation** (conventions-writer), running the **Audit** (Step 5) before its Full gate.
    - **Safe commit** (conventions-writer) it.
-5. **Audit** (before the final Full gate and commit). `<DIFF>` is the writer diff from **Owned** (conventions-core), plus new untracked files (`git status --porcelain`):
+5. **Audit** (before the final Full gate and commit). `<DIFF>` is the **Writer diff** (conventions-core), plus new untracked files (`git status --porcelain`):
    - **Siblings**: probe the other paths through each mechanism `<DIFF>` changes, per `/bs-probe`'s sibling-path step (other callers, input forms, contexts, targets, and values stored and used later). A failing sibling is part of the task (rule 1).
-   - **Suspected defects**: check each against **Owned** (conventions-core) per **Side sightings** (conventions-core) item 1 (rule 2): probe it, then fix it or refute it with the probe.
+   - **Suspected defects**: check each against **Blocking** (conventions-core) per **Side sightings** (conventions-core) item 1 (rule 2): probe it, then fix it or refute it with the probe.
    - **Planned cases**: one you dropped or narrowed whose cause is in code `<DIFF>` changes is fixed the same way, not listed as a deviation.
    - **Tests**: check every test you changed against rule 3.
 

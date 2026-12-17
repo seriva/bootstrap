@@ -24,22 +24,20 @@ Judgement and orchestration rules for the `loop` workflow (`workflows/flows/loop
 ## pass1-review
 
 - Run /bs-review via delegate_task against `origin/{base}`, appending implementer Side Sightings, Unconfirmed, Deviations, Tests Changed, and Gate Changes verbatim as leads.
-- Always run `{cli} review check --pass 1 --base "origin/{base}" <reply.md>` (even on LGTM).
-- Targeted: $TASK, Done when:, or Test: targets that bug or feature (an incomplete sibling), so it is never auto-recorded as (pre-existing).
-- Same-root check (Pass 1): inspect SUSPECT_OWNED, behavioural Low, skipped sightings, and diff additions to plans/follow-ups.md; promote a candidate to Medium if its repro runs through a High/Medium finding's mechanism or Owned code (even on BASE or plan-prescribed). Never demote a finding yourself.
-- An item that is **Not a defect** (conventions-core) is never deferred or ledgered; note it in the PR report only.
-- Auto-record (pre-existing) (even on SUMMARY=clean; never ask): mark non-Targeted Pre-existing findings (pre-existing), name each in chat, and persist via `{cli} review record "{branch}" --pass "Pass 1" --defer "<item>"`.
-- User decisions (ask once in one message, even with auto-merge enabled; only other way a finding leaves the Fix Turn; persist --defer / --keep-gate): Plan design -> fix now or record; Gate change -> fix code & revert gate change or keep it; Plan impact (phases: unpromoted Out of Scope, behavioural Low, or sighting breaking a later phase / forcing a dropped Deviations test) -> fix now as Medium or record.
-- Re-run `next` with `--fact triage_status=<clean|docs-only|needs-fix>` (docs-only only when every remaining High/Medium is a People docs edit with a suggested rewrite).
+- Always run `{cli} review check --pass 1 <reply.md>` (even on LGTM) and re-run `next` with `--fact triage_status=<SUMMARY>`. Never reclassify, drop, or promote a finding yourself: the reviewer sorts, `review check` decides.
+
+## your-call
+
+- Ask the user once, in one message (even with auto-merge enabled), about every `YOUR_CALL` item: fix it, or accept it.
+- For each accepted item run `{cli} review record "{branch}" --accept "<item>"`; then re-run `{cli} review check --pass 1 --accept "<item>"... <reply.md>` and re-run `next` with `--fact triage_status=<SUMMARY>`.
 
 ## pass2-review
 
-- Always run `{cli} review check --pass {pass_num} --base "origin/{base}" --fix-shas "{fix_shas}" <reply.md>` (even on LGTM); include prior fix attempts via `--extra-file`.
-- Pass 2+ (terminal): move fix regressions and partial fixes to Unresolved, other Owned items to Missed (appending (pre-existing) if pre-existing on `origin/{base}`), auto-record PRE_EXISTING, then re-run `next` with `--fact pass2_status=<clean|unresolved|missed>`.
+- Always run `{cli} review check --pass {pass_num} --accept "<item>"... <reply.md>` (even on LGTM), passing every accepted item from `{cli} review get "{branch}"`, then re-run `next` with `--fact pass2_status=<SUMMARY>`.
 
 ## finalize-followups
 
-- Read `{cli} review get "{branch}"` and append every DEFERRED item (triage defers only real defects), unpromoted Out of Scope, behavioural Low, and confirmed sightings to plans/follow-ups.md per **What goes in the ledger** (conventions-core); commit (`docs(<scope>): record review follow-ups`) and push if changed.
-- Write the PR report to a temp file (`bs review set` puts it under `## Review Status`; keep these headings): `### Findings` (High, Medium, Low, Out of Scope, plus Unresolved, Missed, and Unconfirmed when any, each `None` when empty), `### Resolution` (fix commit hashes or `None required`; `Gate changes kept: <file: what it stops checking>` or `None`; `Deferred: <item>` or `None`; `Follow-ups: <N> recorded in plans/follow-ups.md` or `None`), `### Leads Audited` (how the review classified each implementer Deviation, Tests Changed, Gate Changes, and sighting item, or `None`), and a collapsed `<details><summary>Verification Probes Run</summary>` block with the reviewer's probes.
+- Run `{cli} review followups "{branch}" <reply.md>...` with every review reply of this PR; when `FOLLOW_UPS_ADDED` is not 0, commit `plans/follow-ups.md` (`docs(<scope>): record review follow-ups`) via `{cli} commit` and push.
+- Write the PR report to a temp file (`bs review set` puts it under `## Review Status`; keep these headings): `### Findings` (Blocking, Follow-up, and Nit, each `None` when empty) and `### Resolution` (fix commit hashes or `None required`; `Accepted: <item>` or `None`; `Follow-ups: <N> recorded in plans/follow-ups.md` or `None`), then a collapsed `<details><summary>Probes</summary>` block with the reviewers' probes.
 - Apply PR_UPDATE_MODE: `replace_placeholder` -> `{cli} review set` with `<report.md>`; `comment_then_set` -> `gh pr comment --body-file <report.md>`, then `{cli} review set` without `<report.md>`.
 - Only when REVIEW_STATUS=PASSED, then run `{cli} review ci "{branch}" "<passes>"`; on BLOCKED_BY_DEFECTS, never run it: leave the PR in Draft and alert the user.

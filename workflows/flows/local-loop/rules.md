@@ -18,7 +18,9 @@ Judgement and orchestration rules for the `local-loop` workflow (`workflows/flow
 ## pass1-review
 
 - Dispatch fresh Code Reviewer via delegate_task using NEXT_CMD (appending implementer Side Sightings/Unconfirmed/Deviations verbatim as leads).
-- Run `{cli} review check --pass 1 --base "{base_ref}" <reply.md>` (even on LGTM), then re-run `next` with `--fact review_status=clean` (if no blocking High/Medium findings remain) or `--fact review_status=needs-fix`.
+- Run `{cli} review check --pass 1 <reply.md>` (even on LGTM). Never reclassify a finding yourself: `review check` decides.
+- `SUMMARY=needs-decision` -> ask the user once about every `YOUR_CALL` item (fix or accept), re-run `{cli} review check --pass 1 --accept "<item>"... <reply.md>` with the accepted ones, and keep that list for Pass 2.
+- Re-run `next` with `--fact review_status=<SUMMARY>` (`clean` or `needs-fix`); the fixer gets the `BLOCKING` and unaccepted `YOUR_CALL` items.
 
 ## fix-turn
 
@@ -26,4 +28,5 @@ Judgement and orchestration rules for the `local-loop` workflow (`workflows/flow
 
 ## pass2-review
 
-- Run `{cli} review check --pass 2 --base "{base_ref}" --fix-shas "{fix_shas}" <reply.md>` (even on LGTM), then re-run `next` with `--fact pass2_status=clean` or `--fact pass2_status=unresolved`.
+- Render the Pass 2 prompt with `--accept "<item>"` for each item accepted in Pass 1.
+- Run `{cli} review check --pass 2 --accept "<item>"... <reply.md>` (even on LGTM) with the items accepted in Pass 1, then re-run `next` with `--fact pass2_status=<SUMMARY>` (`clean` or `blocked`).

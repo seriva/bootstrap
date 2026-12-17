@@ -27,7 +27,7 @@ class PrCase(BsTestCase):
         self.gh_json("pr-view.json", {"state": state, "isDraft": draft, "baseRefName": "feat/base", "body": body, "commits": commits, **extra})
 
     def review(self, *args: str, cwd: str = "", env: dict[str, str] | None = None):
-        if not args or args[0] not in ("set", "get", "record", "ci", "check"):
+        if not args or args[0] not in ("set", "get", "record", "ci", "check", "followups"):
             args = ("state", *args)
         return self.run_bs(cwd or self.r, "review", *args, env=env)
 
@@ -142,30 +142,30 @@ class ReviewSetTests(PrCase):
 
 
 class ReviewRecordTests(PrCase):
-    def values(self, res) -> tuple[str, str, str, list[str], list[str]]:
-        return (res.field("FIX_USED"), res.field("FIX_SHAS"), res.field("PASSES"), res.fields("DEFERRED", " "), res.fields("KEPT_GATE", " "))
+    def values(self, res) -> tuple[str, str, str, list[str]]:
+        return (res.field("FIX_USED"), res.field("FIX_SHAS"), res.field("PASSES"), res.fields("ACCEPTED", " "))
 
     def test_record_and_get(self) -> None:
         bug_a = "Bug A: `x --> y` fails"
         self.pr("OPEN", True, f"## Summary\nDid things.\n\n## Review Status: {PH}")
         res = self.review("get", "feat/x")
-        self.assertEqual((res.code, res.out), (0, "FIX_USED=false\nFIX_SHAS=none\nPASSES=none\nDEFERRED none\nKEPT_GATE none"))
+        self.assertEqual((res.code, res.out), (0, "FIX_USED=false\nFIX_SHAS=none\nPASSES=none\nACCEPTED none"))
 
-        res = self.review("record", "feat/x", "--pass", "Pass 1", "--defer", bug_a, "--keep-gate", "eslint.config.js: no-console")
+        res = self.review("record", "feat/x", "--pass", "Pass 1", "--accept", bug_a, "--accept", "eslint.config.js: no-console")
         self.assertCode(res, 0)
-        self.assertEqual(self.values(res), ("false", "none", "Pass 1", [bug_a], ["eslint.config.js: no-console"]))
+        self.assertEqual(self.values(res), ("false", "none", "Pass 1", [bug_a, "eslint.config.js: no-console"]))
         self.assertNotIn("x --> y", self.gh_body(), "raw --> escaped inside the HTML comment")
         self.assertEqual(self.review("feat/x").out, "in-review feat/base")
 
-        # Recording --fix-sha marks fix-used even when no commit subject says so.
-        res = self.review("record", "feat/x", "--fix-sha", "abc1234", "--pass", "Fix", "--defer", bug_a, "--defer", "Bug B: second")
-        self.assertEqual(self.values(res), ("true", "abc1234", "Pass 1, Fix", [bug_a, "Bug B: second"], ["eslint.config.js: no-console"]))
+        # Recording --fix-sha marks fix-used even when no commit subject says so; --accept dedupes.
+        res = self.review("record", "feat/x", "--fix-sha", "abc1234", "--pass", "Fix", "--accept", bug_a, "--accept", "Bug B: second")
+        self.assertEqual(self.values(res), ("true", "abc1234", "Pass 1, Fix", [bug_a, "eslint.config.js: no-console", "Bug B: second"]))
         self.assertEqual(self.review("feat/x").out, "fix-used feat/base")
 
         report = self.write(os.path.join(self.sandbox, "report.md"), "### Findings\n<details>probes</details>\n")
         self.assertEqual(self.review("set", "feat/x", "PASSED", "Pass 1, Fix, Pass 2", report).out, "gated:PASSED feat/base")
         res = self.review("get", "feat/x")
-        self.assertEqual((res.field("FIX_SHAS"), res.fields("DEFERRED", " ")), ("abc1234", [bug_a, "Bug B: second"]), "state block kept by set")
+        self.assertEqual((res.field("FIX_SHAS"), len(res.fields("ACCEPTED", " "))), ("abc1234", 3), "state block kept by set")
 
         res = self.review("record", "feat/x", "--fix-sha", "def5678", "--pass", "Fix 2", "--pass", "Pass 3")
         self.assertEqual(res.field("FIX_SHAS"), "abc1234,def5678")
@@ -173,6 +173,15 @@ class ReviewRecordTests(PrCase):
         self.assertIn("**Gate:** PASSED (Pass 1, Fix, Pass 2)", body.splitlines())
         self.assertIn("<details>probes</details>", body.splitlines())
         self.assertTrue(body.endswith("\n") and not body.endswith("\n\n"), "single trailing newline")
+
+    def test_legacy_keys_become_accepted(self) -> None:
+        legacy = {"fix_used": True, "fix_shas": ["abc1234"], "passes": ["Pass 1"], "deferred": ["Bug A"], "gate_changes_kept": ["biome.json: rule"]}
+        self.pr("OPEN", True, f"## Review Status: {PH}\n\n<!-- bs-review-state:v1\n{json.dumps(legacy)}\n-->\n")
+        res = self.review("get", "feat/x")
+        self.assertEqual(self.values(res), ("true", "abc1234", "Pass 1", ["Bug A", "biome.json: rule"]))
+        self.review("record", "feat/x", "--accept", "Bug A")
+        self.assertNotIn("deferred", self.gh_body(), "rewritten with the accepted key only")
+        self.assertEqual(self.values(self.review("get", "feat/x"))[3], ["Bug A", "biome.json: rule"])
 
     def test_corrupted_state_blocks(self) -> None:
         for block, calls in (
@@ -190,7 +199,7 @@ class ReviewRecordTests(PrCase):
 
     def test_usage(self) -> None:
         self.pr("OPEN", True, f"## Review Status: {PH}")
-        for args in (("record", "feat/x"), ("record", "feat/x", "--bogus"), ("record", "feat/x", "--defer", ""), ("get",)):
+        for args in (("record", "feat/x"), ("record", "feat/x", "--bogus"), ("record", "feat/x", "--accept", ""), ("get",)):
             self.assertCode(self.review(*args), 2)
 
 
@@ -370,127 +379,129 @@ class ReviewCiTests(PrCase):
 class ReviewCheckTests(BsTestCase):
     def setUp(self) -> None:
         super().setUp()
-        r = self.r = self.new_repo(branch="main")
-        self.write(f"{r}/src/parser.go", "func a() {}\n")
-        self.write(f"{r}/src/other.go", "func b() {}\n")
-        self.git(r, "add", "src")
-        self.git(r, "commit", "-q", "-m", "add src")
-        self.git(r, "update-ref", "refs/remotes/origin/main", "HEAD")
-        self.git(r, "checkout", "-q", "-b", "feat/check-rev")
-        self.commit_file(r, "src/parser.go", "func a() { return }\n", "feat: update parser")
-        self.fix_base = self.head(r)
-        self.commit_file(r, "src/parser.go", "func a() { return 1 }\n", "fix: address review feedback")
-        self.fix_sha = self.git(r, "rev-parse", "--short", "HEAD")
+        self.r = self.new_repo(branch="feat/check-rev")
 
-    def check(self, report: str, *args: str, passno: int = 1, base: str = "origin/main"):
-        path = self.write(os.path.join(self.mkdtemp("report."), "report.md"), report)
-        return self.run_bs(self.r, "review", "check", "--pass", str(passno), "--base", base, *args, path)
+    def reply(self, text: str) -> str:
+        return self.write(os.path.join(self.mkdtemp("reply."), "reply.md"), text)
+
+    def check(self, text: str, *args: str, passno: int = 1):
+        return self.run_bs(self.r, "review", "check", "--pass", str(passno), *args, self.reply(text))
 
     def counts(self, res, *keys: str) -> dict[str, str]:
         return {k: res.field(k) for k in keys}
 
     def test_pass1(self) -> None:
         res = self.check(
-            "### High\n- None\n\n### Medium\nNone.\n\n### Low\n- Rename helper `x` for clarity.\n\n"
-            "### Out of Scope\n- `src/other.go:b`: panics on empty input. Repro: `b(\"\")` -> panic, want err.\n\n"
-            "### Verification Probes Run\n- `go test ./...` -> ok\n\nLGTM\n"
+            "### Blocking\n- None\n\n### Follow-up\n- `src/other.go:b`: panics on empty input. Repro: `b(\"\")` -> panic, want err.\n\n"
+            "### Nit\n- Rename helper `x` for clarity.\n\n### Probes\n- `go test ./...` -> ok\n\nLGTM\n"
         )
         self.assertCode(res, 0)
         self.assertEqual(
-            self.counts(res, "SUMMARY", "LGTM", "HIGH", "LOW", "OUT_OF_SCOPE", "SUSPECT_OWNED_COUNT"),
-            {"SUMMARY": "clean", "LGTM": "true", "HIGH": "0", "LOW": "1", "OUT_OF_SCOPE": "1", "SUSPECT_OWNED_COUNT": "0"},
+            self.counts(res, "SUMMARY", "LGTM", "BLOCKING", "FOLLOW_UP", "NIT"),
+            {"SUMMARY": "clean", "LGTM": "true", "BLOCKING": "0", "FOLLOW_UP": "1", "NIT": "1"},
         )
+        self.assertRegex(res.out, r"(?m)^FOLLOW_UP: `src/other.go:b`: panics")
 
-        res = self.check(
-            '### High\n- Crash on nil input (plan design: "allow nil").\n\n'
-            "### Medium\n- Old bug on empty slice (pre-existing).\n- Relaxed lint rule (gate change: biome.json: disables noUnused).\n\n"
-            "### Low\n- `src/parser.go`: drops trailing space on multiline input.\n\n"
-            '### Out of Scope\n- `parser.go:a` mishandles escaped quotes. Repro: `a("\\"")` -> err, want ok.\n\n'
-            "### Verification Probes Run\n- probe 1 -> reproduced\n"
-        )
-        self.assertEqual(
-            self.counts(res, "SUMMARY", "HIGH", "MEDIUM", "DECISION_COUNT", "PRE_EXISTING_COUNT", "SUSPECT_OWNED_COUNT"),
-            {"SUMMARY": "needs-triage", "HIGH": "1", "MEDIUM": "2", "DECISION_COUNT": "2", "PRE_EXISTING_COUNT": "1", "SUSPECT_OWNED_COUNT": "2"},
-        )
-        for pattern in (
-            r"(?m)^DECISION plan-design:",
-            r"(?m)^PRE_EXISTING:",
-            r"(?m)^DECISION gate-change:",
-            r"(?m)^SUSPECT_OWNED Low:.*touches src/parser.go",
-            r"(?m)^SUSPECT_OWNED Out of Scope:.*touches src/parser.go",
-        ):
-            self.assertRegex(res.out, pattern)
+        fix = "### Blocking\n- Crash on nil input in `parse`. Repro: `parse(nil)` -> panic, want err.\n\n### Follow-up\nNone\n\n### Nit\nNone\n\n### Probes\n- probe -> reproduced\n"
+        res = self.check(fix)
+        self.assertEqual(self.counts(res, "SUMMARY", "BLOCKING", "YOUR_CALL", "LGTM"), {"SUMMARY": "needs-fix", "BLOCKING": "1", "YOUR_CALL": "0", "LGTM": "false"})
+        self.assertRegex(res.out, r"(?m)^BLOCKING: Crash on nil input")
 
-        res = self.check(
-            "### High\n- None\n\n### Medium\n- Old bug on empty slice (pre-existing).\n\n### Low\n- None\n\n"
-            "### Out of Scope\n- None\n\n### Verification Probes Run\n- probe 1 -> reproduced on base\n"
+        decide = (
+            "### Blocking\n- Crash on nil input.\n"
+            '- Returns 1 where the plan says 0 (your call: plan design: "return 0").\n'
+            "- Relaxed lint rule (your call: gate change: biome.json: disables noUnused).\n\n"
+            "### Follow-up\n- None\n\n### Nit\n- None\n\n### Probes\n- probe -> reproduced\n"
         )
-        self.assertEqual(self.counts(res, "SUMMARY", "DECISION_COUNT", "PRE_EXISTING_COUNT"), {"SUMMARY": "clean", "DECISION_COUNT": "0", "PRE_EXISTING_COUNT": "1"})
+        res = self.check(decide)
+        self.assertEqual(self.counts(res, "SUMMARY", "BLOCKING", "YOUR_CALL"), {"SUMMARY": "needs-decision", "BLOCKING": "3", "YOUR_CALL": "2"})
+        self.assertEqual(len(res.fields("YOUR_CALL", ": ")), 2)
+        self.assertEqual(res.fields("BLOCKING", ": "), ["Crash on nil input."], "your-call items are listed once, as YOUR_CALL")
 
-        res = self.check("### High\n- None\n\n### Medium\n- None\n")
+        # Accepting both your-call items leaves a plain fix; accepting everything is clean.
+        res = self.check(decide, "--accept", "Returns 1 where the plan says 0", "--accept", "relaxed LINT rule")
+        self.assertEqual(self.counts(res, "SUMMARY", "BLOCKING", "YOUR_CALL", "ACCEPTED"), {"SUMMARY": "needs-fix", "BLOCKING": "1", "YOUR_CALL": "0", "ACCEPTED": "2"})
+        self.assertEqual(len(res.fields("ACCEPTED", ": ")), 2)
+        res = self.check(decide, "--accept", "Returns 1", "--accept", "Relaxed lint", "--accept", "Crash on nil input")
+        self.assertEqual(self.counts(res, "SUMMARY", "BLOCKING", "ACCEPTED"), {"SUMMARY": "clean", "BLOCKING": "0", "ACCEPTED": "3"})
+        res = self.check(fix, "--accept", "  ")
+        self.assertEqual(res.field("SUMMARY"), "needs-fix", "a blank --accept matches nothing")
+
+        res = self.check("### Blocking\n- None\n\n### Nit\n- None\n")
         self.assertCode(res, 4)
         self.assertNext(res, "t3_thread_read")
+        self.assertIn("Follow-up, Probes", res.err)
 
-        # Decision tags win over (pre-existing).
+        # Formatted None, rules, case-insensitive headings, 2-space bullets with continuation lines.
         res = self.check(
-            "### High\n- None\n\n### Medium\n- Relaxed lint rule (gate change: biome.json: disables rule) (pre-existing).\n"
-            '- Spec says return zero (plan design: "return 0") (pre-existing).\n\n### Low\n- None\n\n### Out of Scope\n- None\n\n'
-            "### Verification Probes Run\n- probe -> reproduced\n"
+            "### blocking:\n*None*\n\n---\n\n### Follow-up\n- **None.**\n\n### NIT\n  - Rename helper `x` for clarity.\n    Not a behavioural issue.\n\n"
+            "### Probes\n- `go test ./...` -> ok\n\n**LGTM**\n"
         )
-        self.assertEqual(self.counts(res, "SUMMARY", "DECISION_COUNT", "PRE_EXISTING_COUNT"), {"SUMMARY": "needs-triage", "DECISION_COUNT": "2", "PRE_EXISTING_COUNT": "0"})
+        self.assertEqual(self.counts(res, "SUMMARY", "LGTM", "BLOCKING", "FOLLOW_UP", "NIT"), {"SUMMARY": "clean", "LGTM": "true", "BLOCKING": "0", "FOLLOW_UP": "0", "NIT": "1"})
 
-        # Formatted None, rules, case-insensitive headings, 2-space bullets.
-        res = self.check(
-            "### High\n*None*\n\n---\n\n### Medium:\n- **None.**\n\n### Low\n  - Rename helper `x` for clarity.\n    Not a behavioural issue.\n\n"
-            "### Out of scope\nNone found.\n\n### Verification probes run\n- `go test ./...` -> ok\n\n**LGTM**\n"
-        )
-        self.assertEqual(
-            self.counts(res, "SUMMARY", "LGTM", "HIGH", "MEDIUM", "LOW", "OUT_OF_SCOPE"),
-            {"SUMMARY": "clean", "LGTM": "true", "HIGH": "0", "MEDIUM": "0", "LOW": "1", "OUT_OF_SCOPE": "0"},
-        )
-        res = self.check("### High\nNone\n\n### Medium\nNone\n\n### Low\n- `parser.go`: drops trailing space.\n\n### Out of Scope\nNone\n\n### Verification Probes Run\n- ok\n")
-        self.assertEqual(res.field("SUSPECT_OWNED_COUNT"), "1", "backticked basename")
+        # A heading inside a fenced block is not a section.
+        res = self.check("### Blocking\nNone\n\n### Follow-up\n```\n### Nit\n```\n\n### Probes\n- ok\n")
+        self.assertCode(res, 4)
 
     def test_pass2(self) -> None:
-        res = self.check(
-            "### Resolved\n- Crash fixed.\n\n### Unresolved\n- Partial fix on nested input.\n\n### Verification Probes Run\n- probe -> failed\n\nLGTM\n",
-            "--fix-shas", self.fix_sha, passno=2,
-        )
-        self.assertEqual(self.counts(res, "SUMMARY", "UNRESOLVED"), {"SUMMARY": "blocked", "UNRESOLVED": "1"}, "blocked despite trailing LGTM")
-        missed = "### Resolved\n- Crash fixed.\n\n### Unresolved\n- None\n\n### Missed\n- {}\n\n### Verification Probes Run\n- probe -> ok\n\nLGTM\n"
-        res = self.check(missed.format("Empty map panics (pre-existing)."), "--fix-shas", "none", passno=2)
-        self.assertEqual(
-            self.counts(res, "SUMMARY", "MISSED", "DECISION_COUNT", "PRE_EXISTING_COUNT"),
-            {"SUMMARY": "clean", "MISSED": "1", "DECISION_COUNT": "0", "PRE_EXISTING_COUNT": "1"},
-        )
-        res = self.check(missed.format("New nil deref in added branch."), "--fix-shas", "none", passno=2)
-        self.assertEqual(self.counts(res, "SUMMARY", "MISSED", "PRE_EXISTING_COUNT"), {"SUMMARY": "missed", "MISSED": "1", "PRE_EXISTING_COUNT": "0"})
-        # Unresolved never emits PRE_EXISTING.
-        res = self.check(
-            "### Resolved\n- None\n\n### Unresolved\n- Partial fix still fails on edge case (pre-existing).\n\n"
-            '### Missed\n- Spec quirk (plan design: "keep quirk") (pre-existing).\n\n### Verification Probes Run\n- probe -> failed\n',
-            "--fix-shas", self.fix_sha, passno=2,
-        )
-        self.assertEqual(self.counts(res, "SUMMARY", "PRE_EXISTING_COUNT", "DECISION_COUNT"), {"SUMMARY": "blocked", "PRE_EXISTING_COUNT": "0", "DECISION_COUNT": "1"})
-
-    def test_pass3_scopes_to_fix_shas(self) -> None:
-        self.commit_file(self.r, "src/other.go", "func b() { return 2 }\n", "fix: second fix turn")
-        fix2 = self.git(self.r, "rev-parse", "--short", "HEAD")
-        tpl = "### Resolved\n- Fixed.\n\n### Unresolved\n- *None*\n\n### Out of Scope\n- {}\n\n### Verification Probes Run\n- ok\n\nLGTM\n"
-        res = self.check(tpl.format("`src/parser.go:a`: old edge case outside fix2. Repro: `a()` -> x, want y."), "--fix-shas", fix2, passno=3)
-        self.assertEqual((res.code, res.field("SUSPECT_OWNED_COUNT"), res.field("SUMMARY")), (0, "0", "clean"))
-        res = self.check(tpl.format("`src/other.go:b`: regression in fix2 file. Repro: `b()` -> 2, want 1."), "--fix-shas", fix2, passno=3)
-        self.assertEqual((res.field("SUSPECT_OWNED_COUNT"), res.field("SUMMARY")), ("1", "needs-triage"))
+        res = self.check("### Resolved\n- Crash fixed.\n\n### Blocking\n- Partial fix on nested input.\n\n### Probes\n- probe -> failed\n\nLGTM\n", passno=2)
+        self.assertEqual(self.counts(res, "SUMMARY", "BLOCKING"), {"SUMMARY": "blocked", "BLOCKING": "1"}, "blocked despite trailing LGTM")
+        ok = "### Resolved\n- Crash fixed.\n\n### Blocking\n- None\n\n### Probes\n- probe -> ok\n\n### Follow-up\n- Empty map panics in old code.\n\nLGTM\n"
+        res = self.check(ok, passno=2)
+        self.assertEqual(self.counts(res, "SUMMARY", "BLOCKING", "FOLLOW_UP"), {"SUMMARY": "clean", "BLOCKING": "0", "FOLLOW_UP": "1"})
+        # Pass 2+ never asks: a your-call item still blocks unless the user already accepted it.
+        tagged = '### Resolved\n- None\n\n### Blocking\n- Spec quirk (your call: plan design: "keep quirk").\n\n### Probes\n- probe -> failed\n'
+        self.assertEqual(self.check(tagged, passno=3).field("SUMMARY"), "blocked")
+        self.assertEqual(self.check(tagged, "--accept", "Spec quirk", passno=3).field("SUMMARY"), "clean")
+        # Accepting is one-way: a short item inside a longer accepted text is a different finding and still blocks.
+        short = "### Resolved\n- x\n\n### Blocking\n- Docs: wrong flag\n\n### Probes\n- ok\n"
+        res = self.check(short, "--accept", "Docs: wrong flag name in README (your call: plan design: keep it)", passno=2)
+        self.assertEqual(self.counts(res, "SUMMARY", "BLOCKING", "ACCEPTED"), {"SUMMARY": "blocked", "BLOCKING": "1", "ACCEPTED": "0"})
+        res = self.check("### Blocking\n- None\n\n### Follow-up\nNone\n\n### Nit\nNone\n\n### Probes\n- ok\n", passno=2)
+        self.assertCode(res, 4)
+        self.assertIn("Resolved", res.err)
 
     def test_errors(self) -> None:
-        clean = "### High\n- None\n\n### Medium\nNone\n\n### Low\nNone\n\n### Out of Scope\nNone\n\n### Verification Probes Run\n- ok\n"
-        self.assertCode(self.check(clean, base="no-such-ref"), 2)
-        self.assertCode(self.check("### Resolved\n- x\n\n### Unresolved\n- None\n", "--fix-shas", "badsha", passno=2, base=self.fix_base), 2)
-        path = self.write(os.path.join(self.sandbox, "clean.md"), clean)
-        res = self.run_bs(self.r, "review", "check", "--pass", "1", "--base", "origin/main", path, env={"PATH": self.mkdtemp("empty-bin.")}, argv0=[sys.executable, BS])
-        self.assertCode(res, 2)
-        self.assertNext(res, "fix the call")
-        self.assertNoTraceback(res)
+        clean = "### Blocking\n- None\n\n### Follow-up\nNone\n\n### Nit\nNone\n\n### Probes\n- ok\n"
+        path = self.reply(clean)
+        for args in (("--pass", "0", path), ("--pass", "x", path), ("--pass", "1"), ("--pass", "1", "--base", "origin/main", path), ("--pass", "1", os.path.join(self.sandbox, "nope.md"))):
+            with self.subTest(args=args):
+                res = self.run_bs(self.r, "review", "check", *args)
+                self.assertCode(res, 2)
+                self.assertNext(res, "fix the call")
+                self.assertNoTraceback(res)
+
+
+class ReviewFollowupsTests(BsTestCase):
+    def followups(self, r: str, *args: str):
+        return self.run_bs(r, "review", "followups", *args, check_tree=False)
+
+    def test_followups(self) -> None:
+        r = self.new_repo(branch="feat/f")
+        one = self.write(os.path.join(self.sandbox, "one.md"), "### Blocking\nNone\n\n### Follow-up\n- Old parser drops tabs.\n- `b()` panics on empty.\n\n### Nit\nNone\n")
+        two = self.write(os.path.join(self.sandbox, "two.md"), "### Resolved\n- x\n\n### Blocking\nNone\n\n### Follow-up\n- old parser   drops TABS.\n- Retry has no cap.\n")
+        res = self.followups(r, "feat/f", one, two)
+        self.assertCode(res, 0)
+        self.assertEqual(res.field("FOLLOW_UPS_ADDED"), "3", "the case/space variant is the same item")
+        ledger = os.path.join(r, "plans", "follow-ups.md")
+        self.assertEqual(self.read(ledger), "# Follow-ups\n- Old parser drops tabs. (feat/f)\n- `b()` panics on empty. (feat/f)\n- Retry has no cap. (feat/f)\n")
+        res = self.followups(r, "feat/g", two)
+        self.assertEqual((res.code, res.out), (0, "FOLLOW_UPS_ADDED=0"), "already recorded")
+
+        self.write(ledger, "# Follow-ups\n\nKept by hand.")
+        none = self.write(os.path.join(self.sandbox, "none.md"), "### Blocking\nNone\n\n### Follow-up\n- New thing.\n")
+        self.followups(r, "feat/h", none)
+        self.assertEqual(self.read(ledger), "# Follow-ups\n\nKept by hand.\n- New thing. (feat/h)\n")
+
+        # Duplicates are exact entries (with or without the branch suffix), never a substring of a longer entry.
+        self.write(ledger, "# Follow-ups\n- **Parser:** Empty map panics in old code when nested deeper. Repro: `p({})` (feat/a)\n- Retry has no cap.\n")
+        sub = self.write(os.path.join(self.sandbox, "sub.md"), "### Follow-up\n- Empty map panics in old code\n- retry has NO cap.\n")
+        res = self.followups(r, "feat/b", sub)
+        self.assertEqual(res.fields("ADDED", ": "), ["Empty map panics in old code"])
+
+        for args in (("feat/f",), ("--x", one), ("feat/f", "--y"), ("feat/f", os.path.join(self.sandbox, "missing.md"))):
+            with self.subTest(args=args):
+                self.assertCode(self.followups(r, *args), 2)
 
 
 if __name__ == "__main__":

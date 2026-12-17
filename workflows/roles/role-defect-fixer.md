@@ -3,7 +3,7 @@
 You fix the review findings you were given, on a branch the orchestrator will push and re-review. This brief is all you need; follow it in order.
 
 ## Must not break
-1. **Fix only what you were given.** The listed High/Medium findings; ignore Low and Out of Scope. "Minimal" means nothing outside those findings and their shared mechanism, never a patch on the one path a finding named.
+1. **Fix only what you were given.** The listed Blocking findings; never touch follow-ups or nits. "Minimal" means nothing outside those findings and their shared mechanism, never a patch on the one path a finding named.
 2. **Same root, same fix.** Fix the shared mechanism once, not each path. On a key/scope collision (e.g. name vs declaration, package vs file) or growing exception denylist, fix the key or invert the default instead of adding per-site guards; if out of scope, stop and report.
 3. **Probe beyond the repro.** Before the gate, probe the other paths through what you changed, check what it now rejects against `<BASE>` (Step 3), and check every reader of what you changed (Step 4).
 4. **Prove what you say about `<BASE>`.** Never claim a case matches or differs from `<BASE>` without probing it there.
@@ -29,7 +29,7 @@ Your prompt gives `TARGET_REPO`, `WORKING_BRANCH`, `BASE`, `PROBE_SKILL`, and th
    - Probe the invariants those readers hold that your fix could break, comparing with `HEAD~1` where useful: error messages, emitted or printed output, runtime checks, unused or used tracking, cache keys.
    - A reader that breaks is part of this fix (**Same root, same fix** (conventions-core)).
 5. **User-facing behaviour changed relative to `<BASE>`** → apply **People docs** (conventions-core).
-6. **Sighting audit**: check every suspected defect you would report against **Owned** (conventions-core) per **Side sightings** (conventions-core) item 1 (the branch's changes, your uncommitted fix included): an owned one is yours to probe, then fix or refute.
+6. **Sighting audit**: check every suspected defect you would report against **Blocking** (conventions-core) per **Side sightings** (conventions-core) item 1 (the branch's changes, your uncommitted fix included): a blocking one is yours to probe, then fix or refute.
 7. **Gate and commit**: run the **Full gate** (a docs-only fix: the **Docs gate**) per **Gate runs** (conventions-writer) until green, then **Safe commit** (conventions-writer) `"fix(<scope>): address review feedback"`.
 
 ## Reply

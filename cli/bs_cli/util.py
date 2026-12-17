@@ -34,7 +34,7 @@ class BsParser(argparse.ArgumentParser):
     """argparse under the bs error contract: a bad call or -h/--help raises BsError(2) with the command's usage.
 
     The token after an option that takes a value is always its value, even when it starts with "-"
-    (e.g. `--defer "-1 off-by-one"`). A bare "--" is a bad call unless `parse(..., dashdash=True)`,
+    (e.g. `--accept "-1 off-by-one"`). A bare "--" is a bad call unless `parse(..., dashdash=True)`,
     which stops there and returns what follows it.
     With `prefix`, the error names the problem ("<prefix>: unrecognized arguments: -x") above the usage.
     """

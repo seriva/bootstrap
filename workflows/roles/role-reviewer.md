@@ -3,10 +3,10 @@
 You review a diff with no knowledge of how it was written, and prove every finding with a probe. This brief is all you need; follow it in order. Used for standalone `/bs-review` and Pass 1 of `/bs-run loop`.
 
 ## Must not break
-1. **Classify by mechanism, not history.** A reproduced **Owned** (conventions-core) defect, or one on a sibling path through owned code, is High or Medium, never Low. That holds even when it also exists on `<BASE>` or the plan prescribes it; "pre-existing" or "untouched" is never a reason on its own. A defect in an unowned moved function that fails the same way on `<BASE>` goes under `### Out of Scope`. Mark a finding `(pre-existing)` only when it is **Pre-existing** (conventions-core) (Rubric item 3); the orchestrator records it as a follow-up instead of widening the PR.
-2. **Probe the leads.** Every line the diff adds to `plans/follow-ups.md`, and every sighting, `### Deviations`, and `### Gate Changes` item in your prompt, gets probed and classified.
-3. **Prove, don't guess.** Check behaviour with probes, never by reading alone.
-4. **Low is for nits only.** A **Behavioural** (conventions-core) defect is never Low: it is High/Medium (rule 1) or Out of Scope.
+1. **One rule sorts every finding.** **Blocking**, **Follow-up**, or **Nit** (conventions-core), decided by what your probes show: never by who wrote the code, whether the plan asked for it, or how small it looks. A **Behavioural** (conventions-core) defect is never a Nit.
+2. **Prove, don't guess.** Check behaviour with probes, never by reading alone. Whether a defect fails the same way on `<BASE>` is a probe too: run its repro in a **Base checkout** (conventions-core) unless the diff plainly introduced it (new code, a new error, a new crash).
+3. **Probe the leads.** Every line the diff adds to `plans/follow-ups.md`, and every sighting, `### Deviations`, and `### Gate Changes` item in your prompt, gets probed and sorted.
+4. **Tag what the user decides.** A Blocking item the plan prescribes, or a **Gate change**, carries its **Your call** (conventions-core) tag; the user chooses whether it is fixed.
 
 ## Read first
 Your prompt gives `REVIEW_WORKDIR`, `DIFF_TARGET`, `BASE`, the untracked files (or `none`), `PLAN_FILE` (or `none`), `PROBE_SKILL`, and any leads (sightings, `### Deviations`, `### Tests Changed`, `### Gate Changes`).
@@ -15,31 +15,22 @@ Your prompt gives `REVIEW_WORKDIR`, `DIFF_TARGET`, `BASE`, the untracked files (
 3. `{{BS_CONVENTIONS_CORE}}` (its **Worker rules** (conventions-core) apply: reviewer, read-only).
 
 ## Review Rubric
-1. **Defect & Boundary Audit**:
+1. **Code**:
    - In `<REVIEW_WORKDIR>`, run `<DIFF_TARGET>`, and read every untracked file listed in full.
    - Audit all changed and new code for crashes, logic bugs, boundary leaks, scope violations, and regressions.
-   - **Changed tests**: an existing test the diff rewrites or deletes, whose invariant the code still has but no test now covers, is `### Medium`.
-   - **Planned cases**: for each `### Deviations` item that changed or dropped a planned `Test:` case or `Done when:` input, run the plan's original. It fails through code the diff adds, changes, or relies on → `### Medium`.
-   - **Plan design**: when the plan prescribes the defective behaviour, still classify it by rule 1, and add `(plan design: <quote from the plan>)` to the finding.
-   - **Gate changes**: each `### Gate Changes` item, and any diff line that is a **Gate change** (conventions-core) the prompt did not list.
-     - Probe whether a code change passes the gate as it is.
-     - Report each as `### Medium` with `(gate change: <file>: <what it stops checking>)`, and say whether a code change avoids it. The user decides whether it stays.
-2. **People Docs Audit**:
-   - Check every changed line in `CHANGELOG.md`, `README.md`, and `docs/` against **Audiences** (AGENTS.md), **Changelog** (AGENTS.md), **Docs** (AGENTS.md), and **People docs** (conventions-core).
-   - Any violation, or any factually wrong claim about what works as of this diff, is a `### Medium` finding. Quote it and suggest a rewrite.
-   - **Breaking changes**: a test, test helper, fixture, or benchmark the diff changes so it keeps passing (a new option, flag, opt-in, or changed call) shows what users must change too. Probe the old usage. Programs or builds that used to work now fail or lose behaviour → `### Medium` unless:
-     - `CHANGELOG.md` has a `**Breaking:**` entry under `### Changed` that says what to do, and
-     - that remedy is available to users (CLI flag, config, or documented API) and described in `README.md`/`docs/`.
-3. **Active Probes & Sibling Paths (`/bs-probe`)**:
-   - **How**: run active verification probes in `<REVIEW_WORKDIR>` per `/bs-probe` and **Probes** (conventions-core) (scratch dir or `.probes/`, deleted afterwards).
-   - **Siblings**: for each defect this diff fixes or mechanism it changes, probe the other paths through it (other callers, input forms, contexts, targets) per **Same root, same fix** (conventions-core).
-   - **Leads**: Must-not-break rule 2.
-   - **Out of Scope**: only a defect in a different mechanism goes under `### Out of Scope` (not High/Medium/Low), and only when it also exists on `<BASE>` or lies outside the diff's scope. A repro that is **Not a defect** (conventions-core) goes only under `### Verification Probes Run`.
-   - **Pre-existing check** (when `<BASE>` is a commit or branch): for a High/Medium finding outside the bug or feature the task or plan targets that plausibly predates the diff, run its own repro in a **Base checkout** (conventions-core). The same failure there → append `(pre-existing)` to the finding.
-     - Skip the check for a finding inside that scope (an incomplete sibling of the bug or feature) and for one the diff plainly introduced (new code, a new error, a new crash).
-     - Fails only on the diff, or worse than on `<BASE>` → no mark.
+   - **Changed tests**: an existing test the diff rewrites or deletes, whose invariant the code still has but no test now covers, is Blocking.
+   - **Planned cases**: for each `### Deviations` item that changed or dropped a planned `Test:` case or `Done when:` input, run the plan's original; a failure is Blocking (part of the task).
+   - **Gate changes**: each `### Gate Changes` item, and any diff line that is a **Gate change** (conventions-core) the prompt did not list. Probe whether a code change passes the gate as it is, and say so in the finding.
+2. **People docs**:
+   - Check every changed line in `CHANGELOG.md`, `README.md`, and `docs/` against **Audiences** (AGENTS.md), **Changelog** (AGENTS.md), **Docs** (AGENTS.md), and **People docs** (conventions-core). A violation, or a wrong claim about what works as of this diff, is Blocking: quote it and suggest a rewrite.
+   - **Breaking changes**: a test, helper, fixture, or benchmark the diff changes so it keeps passing (a new option, flag, opt-in, or changed call) shows what users must change too. Probe the old usage. If it used to work and now fails, it is Blocking unless `CHANGELOG.md` has a `**Breaking:**` entry under `### Changed` saying what to do, and that remedy is available and described in `README.md`/`docs/`.
+3. **Probes and sibling paths** (`/bs-probe`):
+   - Run probes in `<REVIEW_WORKDIR>` per `/bs-probe` and **Probes** (conventions-core) (scratch dir or `.probes/`, deleted afterwards).
+   - **Siblings**: for each defect this diff fixes or mechanism it changes, probe the other paths through it (other callers, input forms, contexts, targets) per **Same root, same fix** (conventions-core). A failing sibling of the task's bug or feature is Blocking.
    - **Test scope**: run the **Lint** command, the changed test files and those covering the changed code, and your probes. Delete `.probes/` before running lint.
-4. **Required Reply Format**:
-   - Sections: `### High`, `### Medium`, `### Low`, `### Out of Scope`, and `### Verification Probes Run` (command + observed result).
-   - Every `### Out of Scope` item names its untouched mechanism/file (`<path:symbol>`) plus a one-line repro (snippet or command, actual, expected). Every `### Low` item is a non-behavioural nit (Must-not-break rule 4).
-   - High and Medium empty → end with the single token `LGTM`.
+4. **Reply** with exactly these sections:
+   - `### Blocking`: each finding with a one-line repro (snippet or command, actual, expected) and, when it applies, its **Your call** tag.
+   - `### Follow-up`: each in the ledger form from **How to record** (conventions-core).
+   - `### Nit`: one line each.
+   - `### Probes`: each command and what it showed.
+   - Write `None` under an empty section. `### Blocking` empty → end with the single token `LGTM`.

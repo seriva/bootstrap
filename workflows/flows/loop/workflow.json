@@ -189,7 +189,7 @@
       "verify": "readonly",
       "rules_ref": "rules.md#pass1-review",
       "next_cmd": "\"{cli}\" prompt reviewer --branch \"{branch}\" --base \"{base}\" --pass 1{plan_flag}",
-      "next": "dispatch Code Reviewer (Pass 1) via delegate_task using the rendered prompt, then run `\"{cli}\" review check --pass 1 --base \"origin/{base}\" <reply.md>` and triage findings",
+      "next": "dispatch Code Reviewer (Pass 1) via delegate_task using the rendered prompt, then run `\"{cli}\" review check --pass 1 <reply.md>` and re-run `next` with `--fact triage_status=<SUMMARY>`",
       "transitions": [
         {
           "trigger": "triage_clean",
@@ -198,19 +198,18 @@
           "set": {
             "REVIEW_STATUS": "PASSED",
             "PR_UPDATE_MODE": "replace_placeholder",
-            "finalize_next": "record follow-ups in plans/follow-ups.md if any (commit `docs(<scope>): record review follow-ups` and push), write report to a temp file and run `\"{cli}\" review set \"{branch}\" PASSED \"<passes>\" <report.md>` (PR_UPDATE_MODE=replace_placeholder), then run `\"{cli}\" review ci \"{branch}\" \"<passes>\"`"
+            "finalize_next": "run `\"{cli}\" review followups \"{branch}\" <reply.md>...` and, if it added any, commit `docs(<scope>): record review follow-ups` and push, write report to a temp file and run `\"{cli}\" review set \"{branch}\" PASSED \"<passes>\" <report.md>` (PR_UPDATE_MODE=replace_placeholder), then run `\"{cli}\" review ci \"{branch}\" \"<passes>\"`"
           }
-        },
-        {
-          "trigger": "triage_docs_only",
-          "target": "docs_fast_path",
-          "when": { "triage_status": "docs-only" },
-          "set": { "PR_UPDATE_MODE": "replace_placeholder" }
         },
         {
           "trigger": "triage_needs_fix",
           "target": "fix_turn",
           "when": { "triage_status": "needs-fix" }
+        },
+        {
+          "trigger": "triage_needs_decision",
+          "target": "your_call",
+          "when": { "triage_status": "needs-decision" }
         },
         {
           "trigger": "reviewer_unreachable",
@@ -219,13 +218,13 @@
         }
       ]
     },
-    "docs_fast_path": {
-      "description": "Apply People-docs rewrites inline, run Docs gate, commit, and push.",
-      "action": "run_command",
-      "next": "apply the People-docs rewrites inline, run Docs gate, commit `\"docs(<scope>): address review docs feedback\"` via `bs commit`, push, then finalize PR as PASSED (PR_UPDATE_MODE=replace_placeholder; no Defect Fixer or Pass 2)",
+    "your_call": {
+      "description": "Ask the user about Blocking items tagged (your call: ...): fix them or accept them.",
+      "action": "ask_user",
+      "rules_ref": "rules.md#your-call",
+      "next": "ask the user once about every YOUR_CALL item from `review check` (fix or accept), record each accepted one with `\"{cli}\" review record \"{branch}\" --accept \"<item>\"`, re-run `\"{cli}\" review check --pass 1 --accept \"<item>\"... <reply.md>`, and re-run `next` with `--fact triage_status=<SUMMARY>`",
       "transitions": [
-        { "trigger": "docs_gate_green", "target": "finalize_followups" },
-        { "trigger": "docs_gate_red", "target": "blocked_by_defects" }
+        { "trigger": "user_answered", "target": "pass1_review" }
       ]
     },
     "fix_turn": {
@@ -235,7 +234,7 @@
       "route_role": "fixer",
       "verify": "writer",
       "next_cmd": "\"{cli}\" prompt fixer --branch \"{branch}\" --base \"{base}\" --findings-file <findings.md>",
-      "next": "dispatch Defect Fixer via delegate_task with remaining Pass 1 High/Medium findings, verify commits, push, and record `--fix-used --fix-sha <sha> --pass Fix`",
+      "next": "dispatch Defect Fixer via delegate_task with the Blocking items `review check` printed (accepted ones excluded) as <findings.md>, verify commits, push, and record `--fix-used --fix-sha <sha> --pass Fix`",
       "transitions": [
         { "trigger": "fix_verified", "target": "pass2_review" },
         { "trigger": "fix_gate_red", "target": "finalize_followups" }
@@ -253,7 +252,7 @@
         "FIX_SHAS": "{fix_shas}"
       },
       "next_cmd": "\"{cli}\" prompt verifier --branch \"{branch}\" --base \"{base}\" --pass {pass_num} --findings-file <findings.md>",
-      "next": "dispatch Code Reviewer (Pass {pass_num}, terminal) via delegate_task using the rendered prompt, then run `\"{cli}\" review check --pass {pass_num} --base \"origin/{base}\" --fix-shas \"{fix_shas}\" <reply.md>`",
+      "next": "dispatch Code Reviewer (Pass {pass_num}, terminal) via delegate_task using the rendered prompt, then run `\"{cli}\" review check --pass {pass_num} --accept \"<item>\"... <reply.md>` (every accepted item) and re-run `next` with `--fact pass2_status=<SUMMARY>`",
       "transitions": [
         {
           "trigger": "pass2_clean",
@@ -262,44 +261,24 @@
           "set": {
             "REVIEW_STATUS": "PASSED",
             "PR_UPDATE_MODE": "{pr_update_mode}",
-            "finalize_next": "record follow-ups in plans/follow-ups.md if any (commit `docs(<scope>): record review follow-ups` and push), write report to a temp file and run `\"{cli}\" review set \"{branch}\" PASSED \"<passes>\" <report.md>` (PR_UPDATE_MODE={pr_update_mode}), then run `\"{cli}\" review ci \"{branch}\" \"<passes>\"`"
+            "finalize_next": "run `\"{cli}\" review followups \"{branch}\" <reply.md>...` and, if it added any, commit `docs(<scope>): record review follow-ups` and push, write report to a temp file and run `\"{cli}\" review set \"{branch}\" PASSED \"<passes>\" <report.md>` (PR_UPDATE_MODE={pr_update_mode}), then run `\"{cli}\" review ci \"{branch}\" \"<passes>\"`"
           }
         },
         {
-          "trigger": "pass2_unresolved",
+          "trigger": "pass2_blocked",
           "target": "finalize_followups",
-          "when": { "pass2_status": "unresolved" },
+          "when": { "pass2_status": "blocked" },
           "set": {
             "REVIEW_STATUS": "BLOCKED_BY_DEFECTS",
             "PR_UPDATE_MODE": "{pr_update_mode}",
-            "finalize_next": "record follow-ups in plans/follow-ups.md if any (commit `docs(<scope>): record review follow-ups` and push), write report to a temp file and run `\"{cli}\" review set \"{branch}\" BLOCKED_BY_DEFECTS \"<passes>\" <report.md>` (PR_UPDATE_MODE={pr_update_mode}), leave the PR in Draft, and alert the user"
+            "finalize_next": "run `\"{cli}\" review followups \"{branch}\" <reply.md>...` and, if it added any, commit `docs(<scope>): record review follow-ups` and push, write report to a temp file and run `\"{cli}\" review set \"{branch}\" BLOCKED_BY_DEFECTS \"<passes>\" <report.md>` (PR_UPDATE_MODE={pr_update_mode}), leave the PR in Draft, and alert the user"
           }
-        },
-        {
-          "trigger": "pass2_missed",
-          "target": "missed_decision",
-          "when": { "pass2_status": "missed" }
         },
         {
           "trigger": "reviewer_unreachable",
           "target": "pending_review",
           "when": { "role_via": "pending-review" }
         }
-      ]
-    },
-    "missed_decision": {
-      "description": "Ask user whether to fix owned Missed items now or record them as follow-ups.",
-      "action": "ask_user",
-      "next": "ask the user once per root (even with auto-merge enabled): fix owned Missed items now (re-run with `--fact user_granted=true`) or record them via `bs review record --defer` and finalize as PASSED",
-      "transitions": [
-        {
-          "trigger": "user_fix_now",
-          "target": "user_granted_fix",
-          "guard": "--fact user_granted=true",
-          "when": { "user_granted": true },
-          "set": { "PR_UPDATE_MODE": "replace_placeholder", "findings_placeholder": "<missed.md>" }
-        },
-        { "trigger": "user_record", "target": "finalize_followups" }
       ]
     },
     "user_granted_fix": {

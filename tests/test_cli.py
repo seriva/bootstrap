@@ -423,15 +423,24 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.assertEqual(d["STATE"], "pass1_review")
         self.assertEqual(d["VERIFY"], "readonly")
         self.assertEqual(d["PROVIDER"], "agy")
-        self.assertTrue(any("Same-root check (Pass 1)" in rule for rule in d["RULES"]))
+        self.assertTrue(any("review check --pass 1 <reply.md>" in rule for rule in d["RULES"]))
+        self.assertIn("review check --pass 1 <reply.md>", d["next"])
 
         # Triage outcomes
-        for t_status, expected in (("clean", "finalize_followups"), ("docs-only", "docs_fast_path"), ("needs-fix", "fix_turn")):
+        for t_status, expected in (("clean", "finalize_followups"), ("needs-fix", "fix_turn"), ("needs-decision", "your_call")):
             r = self._bs("--json", "next", "--workflow", "loop", "--base", "main", "--fact", f"triage_status={t_status}")
             self.assertEqual(json.loads(r.stdout)["STATE"], expected)
+        r = self._bs("--json", "next", "--workflow", "loop", "--base", "main", "--fact", "triage_status=needs-decision")
+        d = json.loads(r.stdout)
+        self.assertEqual(d["ACTION"], "ask_user")
+        self.assertIn("--accept", d["next"])
+        self.assertTrue(any("YOUR_CALL" in rule for rule in d["RULES"]))
+        # An unknown triage status never falls through to a fix or a pass.
+        r = self._bs("--json", "next", "--workflow", "loop", "--base", "main", "--fact", "triage_status=docs-only")
+        self.assertEqual(json.loads(r.stdout)["STATE"], "pass1_review")
 
         # fix-used -> pass2_review (never fix_turn)
-        state_block = '<!-- bs-review-state:v1\n{"fix_used":true,"fix_shas":["abc1234"],"passes":["Pass 1","Fix"],"deferred":["old bug"],"gate_changes_kept":["lint: x"]}\n-->'
+        state_block = '<!-- bs-review-state:v1\n{"fix_used":true,"fix_shas":["abc1234"],"passes":["Pass 1","Fix"],"accepted":["old bug"]}\n-->'
         self._write_pr("OPEN", True, f"## Review Status: {ph}\n\n{state_block}", fixes=1)
         r = self._bs("--json", "next", "--workflow", "loop", "--base", "main", "--host", "claude", "--reachable", "claude")
         d = json.loads(r.stdout)
@@ -439,11 +448,16 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.assertEqual(d["PASS"], 2)
         self.assertEqual(d["FIX_SHAS"], "abc1234")
 
-        # Pass 2 missed without user_granted asks user; with user_granted dispatches fixer
+        self.assertIn("--accept", d["next"])
+
+        # Pass 2 clean or blocked both finalize; blocked finalizes as BLOCKED_BY_DEFECTS
+        for p_status, review_status in (("clean", "PASSED"), ("blocked", "BLOCKED_BY_DEFECTS")):
+            r = self._bs("--json", "next", "--workflow", "loop", "--base", "main", "--fact", f"pass2_status={p_status}")
+            d = json.loads(r.stdout)
+            self.assertEqual((d["STATE"], d["REVIEW_STATUS"]), ("finalize_followups", review_status))
+            self.assertIn("review followups", d["next"])
         r = self._bs("--json", "next", "--workflow", "loop", "--base", "main", "--fact", "pass2_status=missed")
-        self.assertEqual(json.loads(r.stdout)["STATE"], "missed_decision")
-        r = self._bs("--json", "next", "--workflow", "loop", "--base", "main", "--fact", "pass2_status=missed", "--fact", "user_granted=true")
-        self.assertEqual(json.loads(r.stdout)["STATE"], "user_granted_fix")
+        self.assertEqual(json.loads(r.stdout)["STATE"], "pass2_review", "old statuses match nothing")
 
         # gated:BLOCKED_BY_DEFECTS blocks without user_granted, dispatches with comment_then_set when granted
         self._write_pr("OPEN", True, "## Review Status\n\n**Gate:** BLOCKED_BY_DEFECTS (2 passes)")
@@ -460,7 +474,7 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.assertEqual(d["PR_UPDATE_MODE"], "comment_then_set")
 
         # Once user-granted fix is recorded (last pass starts with "Fix"), user_granted advances to Pass 3 verifier & preserves comment_then_set
-        state_block_u = '<!-- bs-review-state:v1\n{"fix_used":true,"fix_shas":["abc1234","def5678"],"passes":["Pass 1","Fix","Pass 2","Fix 2"],"deferred":[],"gate_changes_kept":[]}\n-->'
+        state_block_u = '<!-- bs-review-state:v1\n{"fix_used":true,"fix_shas":["abc1234","def5678"],"passes":["Pass 1","Fix","Pass 2","Fix 2"],"accepted":[]}\n-->'
         self._write_pr("OPEN", True, f"## Review Status\n\n**Gate:** BLOCKED_BY_DEFECTS (2 passes)\n\n{state_block_u}", fixes=2)
         ru = self._bs("--json", "next", "--workflow", "loop", "--base", "main", "--fact", "user_granted=true", "--host", "claude", "--reachable", "claude")
         du = json.loads(ru.stdout)
@@ -539,7 +553,7 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         # Prompt rendering for all 5 roles
         findings_file = os.path.join(self.tmp, "findings.md")
         with open(findings_file, "w", encoding="utf-8") as f:
-            f.write("- High: bug in parser")
+            f.write("- Crash in parser on nil input")
 
         for args in (
             ("prompt", "implementer", "--branch", "feat/x", "--base", "main", "--task", "Fix parser"),
@@ -551,8 +565,8 @@ class WorkflowEngineAndPromptTests(BsTestCase):
             self.assertEqual(pr.returncode, 0, f"{args}: {pr.stderr}")
             self.assertNotIn("{{BS_", pr.stdout)
 
-        # Verifier prompt pulls FIX_SHAS, DEFERRED, KEPT_GATE from PR state
-        state_block = '<!-- bs-review-state:v1\n{"fix_used":true,"fix_shas":["deadbee"],"passes":["Pass 1","Fix"],"deferred":["Bug D"],"gate_changes_kept":["eslint: rule"]}\n-->'
+        # Verifier prompt pulls FIX_SHAS and the accepted items (legacy deferred/gate_changes_kept included) from PR state
+        state_block = '<!-- bs-review-state:v1\n{"fix_used":true,"fix_shas":["deadbee"],"passes":["Pass 1","Fix"],"accepted":["Bug D"],"gate_changes_kept":["eslint: rule"]}\n-->'
         self._write_pr("OPEN", True, f"## Review Status: *Automated AI review & fix cycle in progress...*\n\n{state_block}")
         vp = self._bs("prompt", "verifier", "--branch", "feat/x", "--base", "main", "--pass", "2", "--findings-file", findings_file)
         self.assertEqual(vp.returncode, 0, vp.stderr)
@@ -560,7 +574,8 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.assertIn("Bug D", vp.stdout)
         self.assertIn("eslint: rule", vp.stdout)
         self.assertIn("Code Reviewer (Pass 2)", vp.stdout)
-        self.assertIn("`### Resolved`, `### Unresolved`, `### Verification Probes Run`", vp.stdout.strip().splitlines()[-1])
+        self.assertIn("Accepted by the user (never Blocking): Bug D; eslint: rule", vp.stdout)
+        self.assertIn("`### Resolved`, `### Blocking`, `### Probes`", vp.stdout.strip().splitlines()[-1])
 
         # Reviewer prompt ends with the required headings, after any leads passed via --extra-file
         leads = os.path.join(self.tmp, "leads.md")
@@ -570,7 +585,7 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.assertEqual(rp.returncode, 0, rp.stderr)
         last = rp.stdout.strip().splitlines()[-1]
         self.assertTrue(last.startswith("Reply format"), last)
-        for heading in ("High", "Medium", "Low", "Out of Scope", "Verification Probes Run"):
+        for heading in ("Blocking", "Follow-up", "Nit", "Probes"):
             self.assertIn(f"`### {heading}`", last)
         self.assertLess(rp.stdout.index("moved guard into helper"), rp.stdout.index("Reply format"))
 
@@ -945,16 +960,23 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.assertEqual(s4["STATE"], "pass1_review")
         self.assertEqual(s4["PROVIDER"], "agy")
 
-        # Real `bs review check --pass 1` on a High finding -> needs-fix -> fix_turn
+        # Real `bs review check --pass 1`: a your-call item -> your_call; the user accepts it -> needs-fix -> fix_turn
         p1_reply = os.path.join(self.tmp, "pass1.md")
         with open(p1_reply, "w", encoding="utf-8") as f:
             f.write(
-                "### High\n- Missing zero check in `feature.py` (`run()`)\n"
-                "### Medium\nNone\n### Low\nNone\n### Out of Scope\nNone\n"
-                "### Verification Probes Run\n- `python3 -c 'pass'` -> ok\n"
+                "### Blocking\n- Missing zero check in `feature.py` (`run()`)\n"
+                '- `run()` returns 1 where the task says 0 (your call: plan design: "return 0")\n'
+                "### Follow-up\n- Old helper `base.txt` loader ignores encoding\n### Nit\nNone\n"
+                "### Probes\n- `python3 -c 'pass'` -> ok\n"
             )
-        chk1 = json.loads(self._bs("--json", "review", "check", "--pass", "1", "--base", "origin/main", p1_reply).stdout)
-        self.assertEqual(chk1["fields"]["SUMMARY"], "needs-fix")
+        chk1 = json.loads(self._bs("--json", "review", "check", "--pass", "1", p1_reply).stdout)
+        self.assertEqual((chk1["fields"]["SUMMARY"], chk1["fields"]["YOUR_CALL"]), ("needs-decision", 1))
+        s4b = json.loads(self._bs("--json", "next", "--workflow", "loop", "--fact", "triage_status=needs-decision").stdout)
+        self.assertEqual((s4b["STATE"], s4b["ACTION"]), ("your_call", "ask_user"))
+        accepted = "`run()` returns 1 where the task says 0"
+        self.assertEqual(self._bs("review", "record", "feat/e2e-loop", "--accept", accepted).returncode, 0)
+        chk1 = json.loads(self._bs("--json", "review", "check", "--pass", "1", "--accept", accepted, p1_reply).stdout)
+        self.assertEqual((chk1["fields"]["SUMMARY"], chk1["blocking"]), ("needs-fix", ["Missing zero check in `feature.py` (`run()`)"]))
 
         s5 = json.loads(self._bs("--json", "next", "--workflow", "loop", "--host", "claude", "--reachable", "claude", "--fact", "triage_status=needs-fix").stdout)
         self.assertEqual(s5["STATE"], "fix_turn")
@@ -978,13 +1000,20 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.assertEqual(s6["PASS"], 2)
         self.assertEqual(s6["FIX_SHAS"], fix1)
 
-        # Pass 2 unresolved -> bs review set BLOCKED_BY_DEFECTS -> blocked_by_defects
-        s7 = json.loads(self._bs("--json", "next", "--workflow", "loop", "--fact", "pass2_status=unresolved").stdout)
+        # Pass 2 still blocked -> bs review set BLOCKED_BY_DEFECTS -> blocked_by_defects
+        p2_reply = os.path.join(self.tmp, "pass2.md")
+        with open(p2_reply, "w", encoding="utf-8") as f:
+            f.write("### Resolved\n- Zero check added\n### Blocking\n- Non-int input still crashes\n### Probes\n- `run('a')` -> TypeError\n")
+        accepted_now = self._bs("review", "get", "feat/e2e-loop").stdout
+        self.assertIn(f"ACCEPTED {accepted}", accepted_now)
+        chk2 = json.loads(self._bs("--json", "review", "check", "--pass", "2", "--accept", accepted, p2_reply).stdout)
+        self.assertEqual(chk2["fields"]["SUMMARY"], "blocked")
+        s7 = json.loads(self._bs("--json", "next", "--workflow", "loop", "--fact", "pass2_status=blocked").stdout)
         self.assertEqual(s7["STATE"], "finalize_followups")
         self.assertEqual(s7["REVIEW_STATUS"], "BLOCKED_BY_DEFECTS")
         rep1 = os.path.join(self.tmp, "rep1.md")
         with open(rep1, "w", encoding="utf-8") as f:
-            f.write("### Findings\n- Unresolved edge case\n")
+            f.write("### Findings\n- Blocking: non-int input still crashes\n")
         self.assertEqual(self._bs("review", "set", "feat/e2e-loop", "BLOCKED_BY_DEFECTS", "2 passes", rep1).returncode, 0)
         with open(os.path.join(self.fake_dir, "pr-feat_e2e-loop.json"), encoding="utf-8") as f:
             pr_body = json.load(f)["body"]
@@ -1021,6 +1050,16 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.assertEqual(s10["STATE"], "finalize_followups")
         self.assertEqual(s10["REVIEW_STATUS"], "PASSED")
         self.assertEqual(s10["PR_UPDATE_MODE"], "comment_then_set")
+
+        # Finalize records the pass-1 follow-up once, with the branch as provenance
+        fu = self._bs("review", "followups", "feat/e2e-loop", p1_reply, p2_reply)
+        self.assertEqual(fu.returncode, 0, fu.stderr)
+        self.assertIn("FOLLOW_UPS_ADDED=1", fu.stdout)
+        with open(os.path.join(self.repo, "plans", "follow-ups.md"), encoding="utf-8") as f:
+            self.assertIn("- Old helper `base.txt` loader ignores encoding (feat/e2e-loop)", f.read())
+        self._git("add", "plans/follow-ups.md")
+        self._git("commit", "-q", "-m", "docs(review): record review follow-ups")
+        self._git("push", "-q", "origin", "HEAD")
 
         subprocess.run(["gh", "pr", "comment", "feat/e2e-loop", "--body-file", rep1], cwd=self.repo, env=self.env, check=True)
         self.assertEqual(self._bs("review", "set", "feat/e2e-loop", "PASSED", "3 passes").returncode, 0)
