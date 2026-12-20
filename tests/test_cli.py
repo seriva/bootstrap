@@ -879,7 +879,7 @@ class WorkflowEngineAndPromptTests(BsTestCase):
             self.assertTrue(r.stderr.strip().splitlines()[-1].startswith("next:"), r.stderr)
 
     def test_branch_create_guardrails(self) -> None:
-        self._init_bare_origin()
+        bare = self._init_bare_origin()
         for bad in ("main", "invalid", "feat/BadUpper"):
             res = self._bs("branch", "create", bad, "--base", "main")
             self.assertEqual(res.returncode, 2, f"{bad}: {res.stderr}")
@@ -902,6 +902,19 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         dup = self._bs("branch", "create", "feat/clean-branch", "--base", "main")
         self.assertEqual(dup.returncode, 2)
         self.assertIn("already exists locally", dup.stderr)
+
+        # Deleting a remote base branch on origin must be noticed (pruned) rather than using a stale ref.
+        self._git("push", "-q", "origin", "main:feat/deleted-base")
+        self._git("fetch", "-q", "origin")
+        subprocess.run(
+            ["git", "update-ref", "-d", "refs/heads/feat/deleted-base"],
+            cwd=bare,
+            check=True,
+            capture_output=True,
+        )
+        stale = self._bs("branch", "create", "feat/from-deleted", "--base", "feat/deleted-base")
+        self.assertEqual(stale.returncode, 2)
+        self.assertIn("origin/feat/deleted-base not found", stale.stderr)
 
     def test_loop_end_to_end_pr_fix_and_pass3_replay(self) -> None:
         self._init_bare_origin()

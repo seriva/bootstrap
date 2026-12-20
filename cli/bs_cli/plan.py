@@ -327,7 +327,7 @@ def setup_plan_branch(top: str, caller_cwd: str, plan_arg: str) -> dict[str, str
     if dirty:
         raise BsError(4, f"{dirty}\nbs plan branch: working tree is not clean; commit or clean these paths first", _BRANCH_NEXT[4])
 
-    if run_git(["fetch", "-q", "origin"], cwd=top).returncode != 0:
+    if run_git(["fetch", "-q", "--prune", "origin"], cwd=top).returncode != 0:
         raise BsError(3, "bs plan branch: git fetch origin failed", _BRANCH_NEXT[3])
 
     slug = _slug_of(plan)
@@ -349,16 +349,20 @@ def setup_plan_branch(top: str, caller_cwd: str, plan_arg: str) -> dict[str, str
                 raise BsError(2, f"{err}\nbs plan branch: {plan_branch} is checked out in another worktree", _WORKTREE_NEXT)
             raise BsError(3, f"{err}\nbs plan branch: git checkout {' '.join(args)} failed".strip(), _BRANCH_NEXT[3])
 
+    def pull_or_die() -> None:
+        res = run_git(["pull", "-q", "--ff-only"], cwd=top)
+        if res.returncode != 0:
+            err = res.stderr.strip()
+            raise BsError(3, f"{err}\nbs plan branch: git pull on {plan_branch} failed".strip(), _BRANCH_NEXT[3])
+
     if has_local(plan_branch) or has_remote(plan_branch):
         checkout_or_die([plan_branch])
         if run_git(["rev-parse", "--verify", "--quiet", "@{upstream}"], cwd=top).returncode == 0:
-            if run_git(["pull", "-q", "--ff-only"], cwd=top).returncode != 0:
-                raise BsError(3, f"bs plan branch: git pull on {plan_branch} failed", _BRANCH_NEXT[3])
+            pull_or_die()
         elif has_remote(plan_branch):
             if run_git(["branch", "-q", "--set-upstream-to", f"origin/{plan_branch}", plan_branch], cwd=top).returncode != 0:
                 raise BsError(3, f"bs plan branch: failed to track origin/{plan_branch}", _BRANCH_NEXT[3])
-            if run_git(["pull", "-q", "--ff-only"], cwd=top).returncode != 0:
-                raise BsError(3, f"bs plan branch: git pull on {plan_branch} failed", _BRANCH_NEXT[3])
+            pull_or_die()
         else:
             if run_git(["push", "-q", "-u", "origin", plan_branch], cwd=top).returncode != 0:
                 raise BsError(3, f"bs plan branch: git push -u origin {plan_branch} failed", _BRANCH_NEXT[3])

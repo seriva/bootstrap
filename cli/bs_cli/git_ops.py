@@ -442,7 +442,7 @@ def cmd_branch(args: list[str], json_mode: bool = False) -> int:
         else:
             raise BsError(2, f"bs branch create: base ref '{base}' not found", _BRANCH_NEXT[2])
     else:
-        if run_git(["fetch", "-q", "origin"], cwd=top).returncode != 0:
+        if run_git(["fetch", "-q", "--prune", "origin"], cwd=top).returncode != 0:
             raise BsError(3, "bs branch create: git fetch origin failed", _BRANCH_NEXT[3])
         if not has_ref(f"origin/{base}", top):
             raise BsError(2, f"bs branch create: origin/{base} not found", _BRANCH_NEXT[2])

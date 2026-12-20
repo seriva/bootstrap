@@ -223,6 +223,36 @@ class PlanBranchTests(BsTestCase):
         self.assertEqual((res.code, res.field("COMMITTED")), (0, "none"))
         self.assertEqual(self.git(r, "rev-parse", "origin/feat/push"), self.git(r, "rev-parse", "feat/push"))
 
+    def test_deleted_remote_upstream_is_recreated(self) -> None:
+        r = self.r
+        self.commit_file(r, "plans/gone-plan.md", "# Gone\n\n**Status:** Draft\n", "add gone plan")
+        self.git(r, "push", "-q", "origin", "main")
+        self.git(r, "push", "-q", "origin", "main:feat/gone")
+        self.git(r, "fetch", "-q", "origin")
+        self.git(r, "checkout", "-q", "-b", "feat/gone", "--track", "origin/feat/gone")
+        # Delete the remote branch directly on origin, leaving a stale local remote-tracking ref.
+        self.git(self.origin, "update-ref", "-d", "refs/heads/feat/gone")
+        res = self.branch("plans/gone-plan.md")
+        self.assertCode(res, 0)
+        self.assertEqual(self.current(), "feat/gone")
+        self.assertEqual(self.git(r, "rev-parse", "origin/feat/gone"), self.head(r))
+        self.assertIn("**Status:** In Progress", self.read(f"{r}/plans/gone-plan.md"))
+
+    def test_pull_failure_includes_git_stderr(self) -> None:
+        r = self.r
+        self.commit_file(r, "plans/div-plan.md", "# Div\n\n**Status:** Draft\n", "add div plan")
+        self.git(r, "push", "-q", "origin", "main")
+        self.assertCode(self.branch("plans/div-plan.md"), 0)
+        other = os.path.join(self.sandbox, "div-other")
+        self.git(self.sandbox, "clone", "-q", "-b", "feat/div", self.origin, other)
+        self.commit_file(other, "remote.txt", "remote\n", "remote commit")
+        self.git(other, "push", "-q", "origin", "feat/div")
+        self.commit_file(r, "local.txt", "local\n", "local commit")
+        res = self.branch("plans/div-plan.md")
+        self.assertCode(res, 3)
+        self.assertIn("bs plan branch: git pull on feat/div failed", res.err)
+        self.assertIn("fast-forward", res.err.lower())
+
 
 class PlanDriftTests(BsTestCase):
     def test_drift(self) -> None:
