@@ -10,7 +10,7 @@ services:
         # Options: claude, codex, agy, pi, all
         ENABLED_WORKERS: ${ENABLED_WORKERS:-claude,codex,agy,pi}
         # Node.js major version installed in the image
-        NODE_MAJOR: ${NODE_MAJOR:-24}
+        NODE_MAJOR: ${NODE_MAJOR:-26}
     image: bootstrap-agent:latest
     container_name: bootstrap-agent
     hostname: bootstrap-agent

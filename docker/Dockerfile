@@ -11,7 +11,7 @@ FROM codercom/code-server:${CODE_SERVER_VERSION}
 USER root
 
 # Node.js major version from NodeSource (override with the NODE_MAJOR build arg)
-ARG NODE_MAJOR=24
+ARG NODE_MAJOR=26
 
 # Install development essentials, Node.js, and GitHub CLI
 RUN apt-get update && apt-get install -y --no-install-recommends \
