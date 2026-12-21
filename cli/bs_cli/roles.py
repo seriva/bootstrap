@@ -17,7 +17,7 @@ _ROLE_USAGE = """\
 Usage: bs role resolve --host <provider> --role <role> [options]
   --host <provider>          Host provider: claude, agy, codex, pi, or host
   --host-model <model>       The host tool's current model, for roles that run on the host
-  --role <role>              implementer | phase-implementer | fixer | reviewer
+  --role <role>              implementer | fixer | reviewer
   --implementer <route>      Implementer route, <provider>[:<model>][@<effort>] (provider: claude|agy|codex|pi|host;
                              effort: off|minimal|low|medium|high|xhigh|max)
   --reviewer <route>         Reviewer route
@@ -48,7 +48,7 @@ On a non-zero exit, the last stderr line is "next: <action>" for the caller."""
 _MODELS_NEXT_USAGE = "fix the call (bs models [--host <provider>] ...), then retry"
 
 _VALID_PROVIDERS = set(PROVIDERS) | {"host"}
-_VALID_ROLES = {"implementer", "phase-implementer", "fixer", "reviewer"}
+_VALID_ROLES = {"implementer", "fixer", "reviewer"}
 _REACHABLE_ALIASES = {
     "claudeAgent": "claude",
     "antigravity": "agy",
@@ -117,9 +117,8 @@ def _route(
             return (*parse_route(models[key], f"{key} in {src}", f"fix {key} in {src} as {_ROUTE_FORM}, then retry"), key)
         return "", "", "", ""
 
-    name = "implementer" if role == "phase-implementer" else role
-    provider, model, effort, source = slot(name)
-    if not provider and name == "fixer":
+    provider, model, effort, source = slot(role)
+    if not provider and role == "fixer":
         # The fixer borrows the implementer's provider and model, not its effort.
         provider, model, _, source = slot("implementer")
         source = f"{source} (implementer)" if source else ""

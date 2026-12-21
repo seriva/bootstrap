@@ -12,7 +12,7 @@
   },
   "emit_optional": {
     "PLAN_FILE": "{plan}",
-    "PHASE": "{phase}",
+    "TASK_ID": "{task_id}",
     "PR_GATE": "{pr_gate}"
   },
   "states": {
@@ -142,14 +142,14 @@
       "next": "stop and report the uncommitted paths (and child thread if a worker stopped mid-run); never stash, discard, or commit them yourself"
     },
     "implement": {
-      "description": "Dispatch fresh Implementer or Phase Implementer via delegate_task.",
+      "description": "Dispatch fresh Implementer via delegate_task.",
       "action": "dispatch",
       "role": "implementer",
-      "role_fact": "implement_role",
+      "route_role": "implementer",
       "verify": "writer",
       "rules_ref": "rules.md#implement",
-      "next_cmd": "\"{cli}\" prompt {implement_role} --branch \"{branch}\" --base \"{base}\"{extra_prompt_flags}",
-      "next": "ensure `{branch}` is checked out from `origin/{base}`, record PRE_WORK_SHA, and dispatch {implement_role} via delegate_task using the rendered prompt",
+      "next_cmd": "\"{cli}\" prompt implementer --branch \"{branch}\" --base \"{base}\"{extra_prompt_flags}",
+      "next": "ensure `{branch}` is checked out from `origin/{base}`, record PRE_WORK_SHA, and dispatch implementer via delegate_task using the rendered prompt",
       "transitions": [
         { "trigger": "worker_done", "target": "verify_commits" },
         { "trigger": "worker_interrupted", "target": "interrupted_worker" }
@@ -176,7 +176,7 @@
         "HEAD": "{head_short}"
       },
       "next_cmd": "\"{cli}\" pr body --summary-file <summary.md> {pr_body_scope} --implementer-reply <reply.md> --gate \"<command>: exit 0 (<secs> s)\"",
-      "next": "push verified branch (`git push -u origin HEAD`) and reuse an open PR (`bs review state` not none/merged/closed), or render the body with `{next_cmd}` into a temp file and create a Draft PR (`gh pr create --draft --base \"{base}\" --title \"<feat(<plan-slug>): phase <N> - <phase-name> | <type>[(<scope>)]: <summary>\" --body-file <body.md>`)",
+      "next": "push verified branch (`git push -u origin HEAD`) and reuse an open PR (`bs review state` not none/merged/closed), or render the body with `{next_cmd}` into a temp file and create a Draft PR (`gh pr create --draft --base \"{base}\" --title \"<type>[(<scope>)]: <summary>\" --body-file <body.md>`)",
       "transitions": [
         { "trigger": "pr_opened", "target": "pass1_review" }
       ]

@@ -10,13 +10,16 @@ from bs_cli.util import BsError, BsParser, has_ref, print_json, repo_root, run_g
 
 _VERIFY_USAGE = """\
 Usage: bs verify commits --branch <working-branch> --base <base-branch> --role <implementer|fixer> [options]
-       bs verify mark-gated --branch <working-branch>  (records orchestrator gate pass for HEAD)
+       bs verify mark-gated --branch <working-branch>     (records orchestrator gate pass for HEAD)
+       bs verify mark-reviewed --branch <working-branch>  (records task review pass for HEAD)
+       bs verify mark-blocked --branch <working-branch> [--reason <text>]  (records blocked review at HEAD)
   --branch <name>       Expected current branch (HEAD)
-  --base <branch>       Base branch (checked as origin/<branch>, or literal ref if it already exists)
+  --base <branch>       Base branch or ref (checked as origin/<branch>, or literal ref/SHA if it already exists)
   --role <role>         implementer | fixer
-  --since <sha>         Commit SHA before Defect Fixer ran (required for Docs gate when branch has >1 commit)
-  --gate-line <line>    Last line of the subagent's reply (Full gate: ... or Docs gate: ...)
-  --unconfirmed         Set when the reply says elsewhere a Full-gate command did not run
+  --plan <plan-file>    Plan file when verifying a plan task (allows Task gate)
+  --since <sha>         Commit SHA before worker ran (required for Docs gate when branch has >1 commit)
+  --gate-line <line>    Last line of the subagent's reply (Full gate: ..., Task gate: ..., or Docs gate: ...)
+  --unconfirmed         Set when the reply says elsewhere a required gate command did not run
 Prints KEY=value lines: HEAD, COMMIT_COUNT, GATE (lint-only|lint-and-tests|full-gate), REASON,
 FILES (comma-separated files touched in the verified commits, or none), followed by one
 "COMMIT <short-sha> <subject>" line per commit in <base>..HEAD.
@@ -34,14 +37,14 @@ def _strip_gate_line(raw: str) -> str:
     m = re.fullmatch(r"`(.+)`", line)
     if m:
         line = m.group(1)
-    line = re.sub(r"^\*\*((?:Full|Docs) gate)(?::\*\*|\*\*:)\s*", r"\1: ", line)
+    line = re.sub(r"^\*\*((?:Full|Task|Docs) gate)(?::\*\*|\*\*:)\s*", r"\1: ", line)
     m = re.fullmatch(r"\*\*(.+)\*\*", line)
     if m:
         line = m.group(1)
     m = re.fullmatch(r"`(.+)`", line)
     if m:
         line = m.group(1)
-    line = re.sub(r"^((?:Full|Docs) gate):\s+`(.+)`$", r"\1: \2", line)
+    line = re.sub(r"^((?:Full|Task|Docs) gate):\s+`(.+)`$", r"\1: \2", line)
     return line.strip()
 
 
@@ -91,14 +94,59 @@ def cmd_verify(args: list[str], json_mode: bool = False) -> int:
             print(f"BRANCH={branch}\nHEAD={head_full[:7]}\nGATE=orchestrator-full-gate")
         return 0
 
+    if sub == "mark-reviewed":
+        opts, _ = parser.parse(rest)
+        branch = opts.branch
+        if not branch:
+            parser.error("")
+        top = repo_root(prefix="bs verify", next_action="run inside TARGET_REPO")
+        _check_clean_branch(top, branch)
+        head_full = run_git(["rev-parse", "HEAD"], cwd=top).stdout.strip()
+        state_cache.mark_reviewed(top, branch, head_full)
+        if json_mode:
+            print_json({"branch": branch, "head": head_full, "reviewed": True})
+        else:
+            print(f"BRANCH={branch}\nHEAD={head_full[:7]}\nREVIEWED=true")
+        return 0
+
+    if sub == "mark-blocked":
+        parser.add_argument("--reason", default="BLOCKED_BY_DEFECTS")
+        opts, _ = parser.parse(rest)
+        branch = opts.branch
+        if not branch:
+            parser.error("")
+        top = repo_root(prefix="bs verify", next_action="run inside TARGET_REPO")
+        current = run_git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=top).stdout.strip()
+        if current != branch:
+            raise BsError(
+                4,
+                f"bs verify: HEAD is '{current}', expected '{branch}'",
+                "stop and report the branch mismatch",
+            )
+        head_full = run_git(["rev-parse", "HEAD"], cwd=top).stdout.strip()
+        reason = opts.reason.strip() or "BLOCKED_BY_DEFECTS"
+        state_cache.mark_blocked(top, branch, head_full, reason)
+        if json_mode:
+            print_json({"branch": branch, "head": head_full, "blocked": reason})
+        else:
+            print(f"BRANCH={branch}\nHEAD={head_full[:7]}\nBLOCKED={reason}")
+        return 0
+
     if sub != "commits":
         raise BsError(2, _VERIFY_USAGE, _VERIFY_NEXT_USAGE)
 
-    for opt in ("--base", "--role", "--since", "--gate-line"):
+    for opt in ("--base", "--role", "--plan", "--since", "--gate-line"):
         parser.add_argument(opt, default="")
     parser.add_argument("--unconfirmed", action="store_true")
     opts, _ = parser.parse(rest)
-    branch, base, role, since, gate_line = opts.branch, opts.base, opts.role, opts.since, opts.gate_line
+    branch, base, role, plan, since, gate_line = (
+        opts.branch,
+        opts.base,
+        opts.role,
+        opts.plan,
+        opts.since,
+        opts.gate_line,
+    )
     unconfirmed = opts.unconfirmed
     if not branch or not base or role not in ("implementer", "fixer"):
         parser.error("")
@@ -152,6 +200,7 @@ def cmd_verify(args: list[str], json_mode: bool = False) -> int:
     gate = "full-gate"
     reason = ""
     full_m = re.match(r"^Full gate:\s+exit 0 @ ([0-9a-fA-F]{4,40})(?:\s|$)", line)
+    task_m = re.match(r"^Task gate:\s+exit 0 @ ([0-9a-fA-F]{4,40})(?:\s|$)", line)
     docs_m = re.match(r"^Docs gate:\s+exit 0 @ ([0-9a-fA-F]{4,40})(?:\s|$)", line)
 
     if unconfirmed:
@@ -164,6 +213,16 @@ def cmd_verify(args: list[str], json_mode: bool = False) -> int:
         if res.returncode == 0 and res.stdout.strip() == head_full:
             gate = "lint-and-tests"
             reason = "full-gate-verified"
+        else:
+            reason = "sha-mismatch"
+    elif task_m:
+        claimed = task_m.group(1)
+        res = run_git(["rev-parse", "-q", "--verify", f"{claimed}^{{commit}}"], cwd=top)
+        if not plan:
+            reason = "task-gate-needs-plan"
+        elif res.returncode == 0 and res.stdout.strip() == head_full:
+            gate = "lint-and-tests"
+            reason = "task-gate-verified"
         else:
             reason = "sha-mismatch"
     elif docs_m:

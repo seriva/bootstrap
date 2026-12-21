@@ -7,6 +7,7 @@ import os
 import re
 from typing import Any
 
+from bs_cli import state_cache
 from bs_cli.git_ops import commit_files
 from bs_cli.util import BsError, has_ref, print_json, repo_root, run_git
 
@@ -16,7 +17,7 @@ Usage: bs plan state active | <plan-file>
        bs plan branch <plan-file>
   state active                    Active plans (Status Draft or In Progress) under plans/ and
                                   plans/v*/, one path per line, sorted; prints nothing when none
-  state <plan-file>               One line: "closed", "open <N> <checked>/<total>", or
+  state <plan-file>               One line: "closed", "open <task-id> <checked>/<total>", or
                                   "finishing <total>/<total>"
   drift <plan-file> <base-branch> Plans named in <plan-file>'s **Related:** line completed in
                                   origin/<base-branch>:plans/roadmap.md after <plan-file> changed
@@ -100,8 +101,57 @@ def plan_for_branch(top: str, branch: str) -> str:
     return matches[0] if len(matches) == 1 else ""
 
 
+_TASK_LINE_RE = re.compile(r"^\s*- \[([ xX])\] (Task\s+(.+))$")
+_TASK_ID_RE = re.compile(r"^([A-Za-z0-9._-]+)(.*)$")
+
+
+def parse_plan_tasks_text(text: str) -> list[dict[str, Any]]:
+    """Return ordered task records under `## Implementation Tasks`, ignoring fenced blocks and `###` headings."""
+    fence = False
+    in_tasks = False
+    tasks: list[dict[str, Any]] = []
+    for raw in text.splitlines():
+        line = raw.rstrip("\r\n")
+        if re.match(r"^\s*(```|~~~)", line):
+            fence = not fence
+            continue
+        if fence:
+            continue
+        if line.startswith("## "):
+            in_tasks = bool(re.match(r"^## Implementation Tasks\s*$", line))
+            continue
+        if not in_tasks:
+            continue
+        tm = _TASK_LINE_RE.match(line)
+        if tm:
+            full_line = tm.group(2).strip()
+            rest = tm.group(3).strip()
+            im = _TASK_ID_RE.match(rest)
+            if im:
+                task_id = im.group(1)
+                title = re.sub(r"^[\s:—–-]+", "", im.group(2)).strip()
+            else:
+                task_id = str(len(tasks) + 1)
+                title = rest
+            tasks.append(
+                {
+                    "checked": tm.group(1) != " ",
+                    "id": task_id,
+                    "title": title,
+                    "line": full_line,
+                }
+            )
+    return tasks
+
+
+def parse_plan_tasks(abs_path: str) -> list[dict[str, Any]]:
+    """Return ordered task records from a plan file path."""
+    with open(abs_path, "r", encoding="utf-8") as f:
+        return parse_plan_tasks_text(f.read())
+
+
 def parse_plan_info(top: str, plan_arg: str) -> dict[str, Any]:
-    """Parse plan state, counts, next phase, and phase title."""
+    """Parse plan state, counts, and next unchecked task."""
     rel = plan_arg[2:] if plan_arg.startswith("./") else plan_arg
     abs_path = os.path.join(top, rel)
     if not os.path.isfile(abs_path):
@@ -116,8 +166,9 @@ def parse_plan_info(top: str, plan_arg: str) -> dict[str, Any]:
             "base_branch": base_branch,
             "state": "closed",
             "line": "closed",
-            "phase": None,
-            "phase_name": "",
+            "task_id": "",
+            "task_title": "",
+            "task_line": "",
             "checked": 0,
             "total": 0,
         }
@@ -132,52 +183,19 @@ def parse_plan_info(top: str, plan_arg: str) -> dict[str, Any]:
             "base_branch": base_branch,
             "state": "closed",
             "line": "closed",
-            "phase": None,
-            "phase_name": "",
+            "task_id": "",
+            "task_title": "",
+            "task_line": "",
             "checked": 0,
             "total": 0,
         }
 
-    fence = False
-    in_tasks = False
-    current_phase = 0
-    current_phase_name = ""
-    first_phase = 0
-    first_phase_name = ""
-    checked = 0
-    total = 0
-
-    with open(abs_path, "r", encoding="utf-8") as f:
-        for raw in f:
-            line = raw.rstrip("\r\n")
-            if re.match(r"^\s*(```|~~~)", line):
-                fence = not fence
-                continue
-            if fence:
-                continue
-            if line.startswith("## "):
-                in_tasks = bool(re.match(r"^## Implementation Tasks\s*$", line))
-                continue
-            if not in_tasks:
-                continue
-            pm = re.match(r"^### Phase ([0-9]+)(?::\s*(.*))?$", line)
-            if pm:
-                current_phase = int(pm.group(1))
-                current_phase_name = (pm.group(2) or "").strip()
-                continue
-            tm = re.match(r"^\s*- \[([ xX])\] Task ", line)
-            if tm:
-                total += 1
-                if tm.group(1) == " ":
-                    if not first_phase:
-                        first_phase = current_phase
-                        first_phase_name = current_phase_name
-                else:
-                    checked += 1
-
+    tasks = parse_plan_tasks(abs_path)
+    total = len(tasks)
     if total == 0:
         raise BsError(2, f"bs plan state: no task boxes under ## Implementation Tasks in {rel}", _PLAN_STATE_NEXT)
 
+    checked = sum(1 for t in tasks if t["checked"])
     if checked == total:
         line_out = f"finishing {total}/{total}"
         return {
@@ -186,21 +204,24 @@ def parse_plan_info(top: str, plan_arg: str) -> dict[str, Any]:
             "base_branch": base_branch,
             "state": "finishing",
             "line": line_out,
-            "phase": None,
-            "phase_name": "",
+            "task_id": "",
+            "task_title": "",
+            "task_line": "",
             "checked": checked,
             "total": total,
         }
 
-    line_out = f"open {first_phase} {checked}/{total}"
+    first = next(t for t in tasks if not t["checked"])
+    line_out = f"open {first['id']} {checked}/{total}"
     return {
         "plan": rel,
         "slug": slug,
         "base_branch": base_branch,
         "state": "open",
         "line": line_out,
-        "phase": first_phase,
-        "phase_name": first_phase_name,
+        "task_id": first["id"],
+        "task_title": first["title"],
+        "task_line": first["line"],
         "checked": checked,
         "total": total,
     }
@@ -465,6 +486,11 @@ def setup_plan_branch(top: str, caller_cwd: str, plan_arg: str) -> dict[str, str
     if ahead:
         if run_git(["push", "-q", "origin", plan_branch], cwd=top).returncode != 0:
             raise BsError(3, f"bs plan branch: git push origin {plan_branch} failed", _BRANCH_NEXT[3])
+
+    if created:
+        head_full = run_git(["rev-parse", "HEAD"], cwd=top).stdout.strip()
+        if head_full:
+            state_cache.mark_reviewed(top, plan_branch, head_full)
 
     return {
         "PLAN_SLUG": slug,

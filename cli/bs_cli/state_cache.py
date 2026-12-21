@@ -1,7 +1,7 @@
-"""Out-of-repo ephemeral verification checkpoint store.
+"""Out-of-repo ephemeral verification and review checkpoint store.
 
-Stores pre-PR verification state under `${XDG_STATE_HOME:-~/.local/state}/bootstrap/runs/`
-so `bs next` can enforce verification before PR creation without writing files in the repo.
+Stores pre-PR verification and per-task review state under `${XDG_STATE_HOME:-~/.local/state}/bootstrap/runs/`
+so `bs next` can enforce verification and task review before advancing without writing files in the repo.
 """
 
 from __future__ import annotations
@@ -38,30 +38,18 @@ def read_checkpoint(repo_path: str, branch: str) -> dict[str, Any] | None:
         return None
 
 
-def write_checkpoint(
-    repo_path: str,
-    branch: str,
-    verified_head: str,
-    role: str,
-    gate: str,
-    reason: str = "",
-    pre_work_sha: str = "",
-    orchestrator_gated: bool = False,
-) -> None:
-    """Persist verification checkpoint outside the repository."""
+def _save_checkpoint(repo_path: str, branch: str, updates: dict[str, Any]) -> None:
     path = _checkpoint_path(repo_path, branch)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    payload = {
-        "repo": os.path.realpath(repo_path),
-        "branch": branch,
-        "verified_head": verified_head,
-        "role": role,
-        "gate": gate,
-        "reason": reason,
-        "pre_work_sha": pre_work_sha,
-        "orchestrator_gated": bool(orchestrator_gated),
-        "updated_at": _dt.datetime.now(_dt.timezone.utc).isoformat(),
-    }
+    payload = read_checkpoint(repo_path, branch) or {}
+    payload.update(
+        {
+            "repo": os.path.realpath(repo_path),
+            "branch": branch,
+            **updates,
+            "updated_at": _dt.datetime.now(_dt.timezone.utc).isoformat(),
+        }
+    )
     tmp = f"{path}.tmp.{os.getpid()}"
     try:
         with open(tmp, "w", encoding="utf-8") as f:
@@ -73,6 +61,56 @@ def write_checkpoint(
                 os.unlink(tmp)
             except OSError:
                 pass
+
+
+def write_checkpoint(
+    repo_path: str,
+    branch: str,
+    verified_head: str,
+    role: str,
+    gate: str,
+    reason: str = "",
+    pre_work_sha: str = "",
+    orchestrator_gated: bool = False,
+) -> None:
+    """Persist gate verification checkpoint outside the repository (preserving review checkpoints)."""
+    _save_checkpoint(
+        repo_path,
+        branch,
+        {
+            "verified_head": verified_head,
+            "role": role,
+            "gate": gate,
+            "reason": reason,
+            "pre_work_sha": pre_work_sha,
+            "orchestrator_gated": bool(orchestrator_gated),
+        },
+    )
+
+
+def mark_reviewed(repo_path: str, branch: str, head_sha: str) -> None:
+    """Record that commits up to head_sha passed review, clearing any blocked marker."""
+    _save_checkpoint(
+        repo_path,
+        branch,
+        {
+            "reviewed_head": head_sha,
+            "blocked_head": "",
+            "blocked_reason": "",
+        },
+    )
+
+
+def mark_blocked(repo_path: str, branch: str, head_sha: str, reason: str = "BLOCKED_BY_DEFECTS") -> None:
+    """Record that review stopped blocked at head_sha without advancing reviewed_head."""
+    _save_checkpoint(
+        repo_path,
+        branch,
+        {
+            "blocked_head": head_sha,
+            "blocked_reason": reason or "BLOCKED_BY_DEFECTS",
+        },
+    )
 
 
 def is_head_gated(repo_path: str, branch: str, head_sha: str) -> bool:

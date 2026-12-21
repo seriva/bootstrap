@@ -27,16 +27,16 @@ Providers: `claude`, `agy`, `codex`, `pi`, or `host` (= `HOST_PROVIDER`).
 3. **Check implementer and `Defect Fixer` commits** via `"{{BS_CLI}}" verify commits`:
    - Pass the real final reply: a reply that looks cut off or yielded early (e.g. `"Waiting for …"`, no gate line, sections split across messages) → read the child thread (`t3_thread_read`) first. The same holds for reviews (step 4).
    ```bash
-   "{{BS_CLI}}" verify commits --branch "$WORKING_BRANCH" --base "$BASE_BRANCH" \
-     --role <implementer|fixer> --since "$PRE_WORK_SHA" \
+   "{{BS_CLI}}" verify commits --branch "$WORKING_BRANCH" --base "$BASE" \
+     --role <implementer|fixer> [--plan "$PLAN_FILE"] --since "$PRE_WORK_SHA" \
      --gate-line "<last line of reply>" [--unconfirmed]
    ```
-   - Always pass `--since "$PRE_WORK_SHA"` so checks scope to the worker's own commits.
-   - Pass `--unconfirmed` if the reply says elsewhere a Full-gate command did not run (e.g. under `### Unconfirmed`), or omits any `AGENTS.md` Full-gate command (e.g. `test:e2e`) from its reported results — never downgrade to `lint-and-tests`.
+   - Always pass `--since "$PRE_WORK_SHA"` so checks scope to the worker's own commits, and `--plan "$PLAN_FILE"` for plan tasks (allows **Task gate**).
+   - Pass `--unconfirmed` if the reply says elsewhere a required gate command did not run (e.g. under `### Unconfirmed`), or omits any required command from its reported results — never downgrade to `lint-and-tests`.
    - Gate per `GATE` (**Gate runs** (conventions-writer)), then if exit 0 run `"{{BS_CLI}}" verify mark-gated --branch "$WORKING_BRANCH"` so `next` sees HEAD passed the orchestrator gate:
      - `lint-only` → run only the **Lint** command.
-     - `lint-and-tests` → run the **Lint** command and the `Test:` files of the phase's tasks (`Defect Fixer`: the test files in `FILES`).
-     - `full-gate` → report `REASON` in chat and run summaries (`sha-mismatch`, `missing-gate-line`, `non-zero-or-incomplete`, `unconfirmed`), then run the **Full gate** yourself.
+     - `lint-and-tests` → run the **Lint** command and the task's `Test:` files (`Defect Fixer`: the test files in `FILES`).
+     - `full-gate` → report `REASON` in chat and run summaries (`sha-mismatch`, `missing-gate-line`, `non-zero-or-incomplete`, `unconfirmed`, `task-gate-needs-plan`), then run the **Full gate** yourself.
    - Never skip or mask the gate's exit code. You cannot run a command either (e.g. no browsers) → stop and report it; never merge or mark a PR ready on a partial gate.
 4. **Check reviews**:
    - Check the tree: HEAD must still be `$WORKING_BRANCH`, `git status --porcelain` clean, and `.probes/` absent (`[ ! -e .probes ]`; standalone `/bs-review` uses `tree hash` instead).
@@ -45,4 +45,4 @@ Providers: `claude`, `agy`, `codex`, `pi`, or `host` (= `HOST_PROVIDER`).
 6. **Interrupted worker**: a delegated writer stopped before its final reply leaving uncommitted changes:
    - Never edit, stage, stash, discard, or commit its uncommitted work yourself.
    - Record `git log --oneline "origin/$BASE_BRANCH"..HEAD` and `git status --porcelain`, report the state (and child thread) to the user, and stop.
-7. **Implementer stopped for a user decision** (e.g. a plan's "stop and report" condition): ask the user, even with `--auto`. To apply their answer: edit on `$WORKING_BRANCH`, **Safe commit** (conventions-writer) it, run the **Full gate** yourself, and mark gated (`verify mark-gated`) before pushing to the Draft PR.
+7. **Implementer stopped for a user decision** (e.g. a plan's "stop and report" condition): ask the user. To apply their answer: edit on `$WORKING_BRANCH`, **Safe commit** (conventions-writer) it, run the required gate yourself, and mark gated (`verify mark-gated`) before continuing.

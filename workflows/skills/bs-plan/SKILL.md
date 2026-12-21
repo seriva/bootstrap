@@ -1,12 +1,12 @@
 ---
 name: bs-plan
-description: Conducts an empirical codebase audit with probe verification, defines scope boundaries, and drafts an exhaustive engineering design plan matching the bootstrap standard. `review` mode audits and tightens an existing plan against the codebase; `follow-ups` mode re-probes the open review follow-ups, groups them by root cause, and schedules the clusters the user picks as fix phases.
+description: Conducts an empirical codebase audit with probe verification, defines scope boundaries, and drafts an exhaustive engineering design plan matching the bootstrap standard. `review` mode audits and tightens an existing plan against the codebase; `follow-ups` mode re-probes the open review follow-ups, groups them by root cause, and schedules the clusters the user picks as fix tasks.
 ---
 
 # Autonomous Design Plan Generator (bs-plan)
 
 Invoking `/bs-plan` authorizes inspecting code, running non-destructive probes and tests, writing a plan under `plans/`, and linking it in `plans/roadmap.md`.
-- Core conventions live in `{{BS_CONVENTIONS_CORE}}`. `"{{BS_CLI}}" plan state <plan>` prints `open <N> <checked>/<total>`, `finishing <total>/<total>`, or `closed` (never append phases to a `closed` plan).
+- Core conventions live in `{{BS_CONVENTIONS_CORE}}`. `"{{BS_CLI}}" plan state <plan>` prints `open <task-id> <checked>/<total>`, `finishing <total>/<total>`, or `closed` (never append tasks to a `closed` plan).
 
 ## Must not break
 1. **Probe before claiming.** Every gap, baseline, and code claim in a plan is backed by a recorded probe or a read of the code.
@@ -38,19 +38,17 @@ Invoking `/bs-plan` authorizes inspecting code, running non-destructive probes a
 1. **Location**:
    - Versioned: `$TARGET_REPO/plans/vX.Y.Z/<plan-slug>-plan.md`.
    - Continuous: `$TARGET_REPO/plans/<plan-slug>-plan.md`.
-2. **Implementation Tasks (The Phase Contract)**:
-   - **1 Phase = 1 `/bs-run loop` Run**: 1 phase branch, 1 PR, 1 isolated 2-pass review.
-   - **Grouping**:
-     - Group tasks strictly by root cause and shared file/subsystem locality.
-     - Never create catch-all phases that bundle unrelated modules just to pad the task count.
-     - Never bundle subsystems into one mega-phase.
-   - **Ordering**: put prerequisite target/backend work before or inside the phase that tests it, so later phases do not rewrite earlier phases' test assertions.
-   - **Size**:
-     - 2–4 tasks per phase (hard max 5).
-     - ~150–400 net **production** LOC per phase (excluding tests, fixtures, and docs), across 2–5 files.
-     - No single task over ~150 production LOC (split helpers and data structures from wiring), so implementers and review stay focused.
-   - **Tasks**: each has the template's `Files:` / `Test:` / `Done when:` and is 1 atomic commit that passes the commit hook on its own; a breaking change ships in the same task as its migrations.
-   - **No gate-only work**: no phases or tasks that only run tests or lint, or only write the changelog (`/bs-run loop` does those).
+2. **Implementation Tasks (The Task Contract)**:
+   - **1 Task = 1 `/bs-run local-loop` Run**: 1 fresh implementer worker, 1 atomic commit, and 1 focused 2-pass local review on `feat/<plan-slug>`. All tasks land together in 1 final PR with 1 Full gate and CI run at plan end.
+   - **Flat task list**: write `- [ ] Task 1: ...`, `- [ ] Task 2: ...` in execution order under `## Implementation Tasks` (optional `### <Group>` headings are purely cosmetic for readability).
+   - **Scope & size**:
+     - **Plan size**: target 5–12 tasks per plan (hard max 15); split larger efforts into sequential plans linked via `**Related:**` and `plans/roadmap.md` so each final PR stays reviewable and Full-gate feedback stays tight.
+     - **Task size**: each task fixes one cohesive mechanism or slice (~50–150 net **production** LOC, across 1–3 source files; split cross-backend or large-file tasks so one fresh worker stays focused without context bloat).
+     - Never bundle unrelated root causes into one task.
+     - Fold user-facing doc updates into the task that changes the behaviour rather than adding tiny docs-only tasks.
+   - **Ordering**: put prerequisite target/backend work before the tasks that depend on it, so later tasks do not rewrite earlier tasks' test assertions.
+   - **Tasks**: each has the template's `Files:` / `Test:` / `Done when:` and is 1 atomic commit that passes its `Test:` files and the commit hook on its own; a breaking change ships in the same task as its migrations.
+   - **No gate-only work**: no tasks that only run tests or lint, or only write the changelog (`/bs-run exec` does those).
 
 ### Step 5: Link Roadmap & Summary
 1. Link the new plan in `$TARGET_REPO/plans/roadmap.md`: under `## [vX.Y.Z]` (versioned) or `## Upcoming` (continuous).
@@ -72,15 +70,15 @@ Audits and tightens an existing plan against `$TARGET_REPO` (Must-not-break rule
      - Every claim about existing code (files, symbols, types, callers, baselines) in `Verified Gaps`, `Approach`, and `Implementation Tasks` holds in `$TARGET_REPO`.
      - Proposed new files and symbols are checked for feasibility and consistency, not existence.
    - **Scope & coverage (Step 3)**:
-     - Every `Verified Gaps` row maps to a `Task N.M`, or to an `Excluded` row with a reason.
+     - Every `Verified Gaps` row maps to a `Task <id>`, or to an `Excluded` row with a reason.
      - Completing all tasks satisfies every `"Done means"` item.
    - **Root causes (Step 2.3)**:
      - Every gap names a root confirmed in the code.
      - The sibling paths of each root are probed (spot-check a few unlisted ones).
      - No root is fixed by separate per-path tasks where one shared fix would cover them.
    - **Execution readiness (Step 4)**:
-     - Phases compile and pass tests sequentially, with no forward dependencies.
-     - They obey the Step 4.2 task/phase contract and **Changelog** (AGENTS.md) / **Docs** (AGENTS.md).
+     - Tasks compile and pass tests sequentially, with no forward dependencies.
+     - They obey the Step 4.2 task contract and **Changelog** (AGENTS.md) / **Docs** (AGENTS.md).
    - **In-scope edge cases**: check touched callers, types, and `AGENTS.md` boundaries for missed interactions or broken invariants, without proposing features outside the `Scope Boundary Matrix`.
 3. **Revise & Summarize**:
    - Scope or design trade-off → ask the user per **Blockers** (AGENTS.md).
@@ -114,12 +112,12 @@ Run by the user to turn open entries in `plans/follow-ups.md` (**Follow-ups** (c
    - Targets on different plan branches are scheduled and committed one branch at a time.
    - In each target plan:
      - Add `### Review follow-ups (YYYY-MM-DD)` to Verified Gaps, grouped by root (`Area | Finding | Evidence & probe`: repro, observed vs expected, originating PR, siblings and passing controls).
-     - Append one phase per cluster with the next phase number (split by Step 4.2 sizing; never merge unrelated roots). Each phase fixes the shared mechanism, with each repro and sibling as a `Test:` assertion.
-     - Note under the first new phase that it was scheduled from review follow-ups.
+     - Append fix tasks per cluster with the next task numbers (split by Step 4.2 sizing; never merge unrelated roots). Each task fixes the shared mechanism, with each repro and sibling as a `Test:` assertion.
+     - Note under the first new task that it was scheduled from review follow-ups.
    - A new plan is drafted with Steps 1–5.
 6. **Update the ledger**:
    - Delete scheduled, dropped, and no-longer-reproducing entries.
    - Append ` — deferred (<plan-slug or user>): <reason>` to deferred ones.
 7. **Summary**:
-   - Report the re-probes, each cluster's decision, new phases or plans, and deferrals.
+   - Report the re-probes, each cluster's decision, new tasks or plans, and deferrals.
    - Step 5 **Hand-off**, with `docs(<plan-slug>): schedule review follow-ups` (on `feat/<plan-slug>` when extending a plan).

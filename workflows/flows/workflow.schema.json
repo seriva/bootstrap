@@ -96,7 +96,7 @@
         "role": {
           "type": ["string", "null"],
           "minLength": 1,
-          "description": "Worker role name: built-in (`implementer`, `phase-implementer`, `fixer`, `reviewer`, `verifier`) or custom brief at `<repo>/.bootstrap/roles/role-<name>.md`."
+          "description": "Worker role name: built-in (`implementer`, `fixer`, `reviewer`, `verifier`) or custom brief at `<repo>/.bootstrap/roles/role-<name>.md`."
         },
         "role_fact": {
           "type": "string",
@@ -104,7 +104,7 @@
         },
         "route_role": {
           "type": "string",
-          "enum": ["implementer", "phase-implementer", "fixer", "reviewer"],
+          "enum": ["implementer", "fixer", "reviewer"],
           "description": "Routing slot used by `bs role resolve` when `role` is `verifier` or a custom role so `--implementer` / `--reviewer` / `--fixer` flags and models.env role settings still apply."
         },
         "verify": {

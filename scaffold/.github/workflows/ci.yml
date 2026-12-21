@@ -3,9 +3,9 @@ name: CI/CD
 on:
   push:
     branches: [main, master]
-  # No branch filter: phase PRs target feat/<plan-slug> (and release PRs may
-  # target version branches), so every PR gets a check run without running CI
-  # twice on branch pushes or triggering deploy jobs on feature branches.
+  # No branch filter: PRs may target release or custom base branches, so every PR
+  # gets a check run without running CI twice on branch pushes or triggering deploy
+  # jobs on feature branches.
   pull_request:
   # Uncomment as needed:
   # release:

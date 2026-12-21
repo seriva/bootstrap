@@ -13,7 +13,6 @@ from bs_cli.util import BsError, BsParser, load_paths, print_json, run_git
 
 ROLE_DOCS: dict[str, str] = {
     "implementer": "role-implementer",
-    "phase-implementer": "role-implementer",
     "fixer": "role-defect-fixer",
     "reviewer": "role-reviewer",
     "verifier": "role-verifier",

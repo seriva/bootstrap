@@ -82,7 +82,7 @@ You do not normally run `bs` by hand, since skills call it for you. These comman
 ```bash
 bs next --workflow loop                 # Where bootstrap thinks this branch is right now
 bs plan state active                    # Active plans (Draft or In Progress)
-bs plan state plans/auth-plan.md        # A plan's next unchecked phase
+bs plan state plans/auth-plan.md        # A plan's next unchecked task
 bs schema --workflow loop --format mermaid
 bs schema --validate                    # Validate built-in and .bootstrap/flows/ files
 ```
@@ -99,13 +99,13 @@ flowchart TD
     end
 
     subgraph Auto["2. Execution"]
-        Plan --> EP["/bs-run exec<br/>Runs phase by phase"]
-        EP --> DL["/bs-run loop<br/>TDD -> Gates -> 2-pass review -> PR"]
-        DL -->|"Phase PR merged"| EP
+        Plan --> EP["/bs-run exec<br/>Runs task by task on feat/&lt;slug&gt;"]
+        EP --> DL["/bs-run local-loop<br/>Fresh worker -> Task gate -> 2-pass review"]
+        DL -->|"Task reviewed"| EP
     end
 
-    EP -->|"All phases done"| Final["Final PR into main<br/>You review & merge"]
-    DL -->|"Still blocking after pass 2"| Human["Draft PR, you step in"]
+    EP -->|"All tasks done: Full gate"| Final["Final PR into main<br/>CI runs, you review & merge"]
+    DL -->|"Still blocking after pass 2"| Human["Halts on branch, you step in"]
     Human -.->|"Resolved: re-run /bs-run exec"| EP
     DL -.->|"Logs out-of-scope bugs"| FU["plans/follow-ups.md"]
     FU -.->|"Schedule later with /bs-plan follow-ups"| DP
@@ -114,8 +114,8 @@ flowchart TD
 | Command | When to use it | Result |
 | :--- | :--- | :--- |
 | `/bs-plan` | Multi-file features, bug clusters, and refactors (`review` audits a draft; `follow-ups` schedules logged bugs) | Verified plan in `plans/` |
-| `/bs-run exec` | Running an entire multi-phase plan on `feat/<plan-slug>` | One reviewed PR per phase, then one final PR |
-| `/bs-run loop` | Taking one phase or standalone task from failing test to ready PR | Tested, 2-pass reviewed, CI-checked PR |
+| `/bs-run exec` | Running an entire plan task-by-task on `feat/<plan-slug>` | Fresh worker + local review per task, then one Full-gated PR |
+| `/bs-run loop` | Taking a standalone task from failing test to ready PR | Tested, 2-pass reviewed, CI-checked PR |
 | `/bs-run local-loop` | Same fresh-context TDD + 2-pass review flow locally without `git push`, `gh`, or a PR | Tested, reviewed local branch |
 | `/bs-run <name>` | Running your own global or per-repo workflow schema | Executes custom workflows end to end |
 | `/bs-task` | Single-task TDD edit on your current branch (works with uncommitted edits; no PR) | Verified local changes |
@@ -125,7 +125,7 @@ flowchart TD
 Agents never commit on their own. Invoking `/bs-run` grants permission to branch, commit, push, and manage PRs according to that workflow.
 
 ### 1. Plan first with `/bs-plan`
-Probes the repo before drafting architecture notes, scope boundaries, and small TDD tasks. Stops if there is an open trade-off for you to decide, and waits for you to commit the plan before running execution.
+Probes the repo before drafting architecture notes, scope boundaries, and a flat list of small TDD tasks. Stops if there is an open trade-off for you to decide, and waits for you to commit the plan before running execution.
 
 ```text
 /bs-plan Add WebSocket reconnection with exponential backoff
@@ -134,18 +134,17 @@ Probes the repo before drafting architecture notes, scope boundaries, and small 
 /bs-plan follow-ups plans/v1.8.0/auth-plan.md
 ```
 
-### 2. Run multi-phase plans with `/bs-run exec`
-Runs each unchecked phase in order, resumes open phase PRs cleanly if interrupted, merges updates from `main`, marks the plan complete, and opens the final PR:
+### 2. Run plans with `/bs-run exec`
+Creates or checks out `feat/<plan-slug>`, runs each unchecked task in its own fresh `/bs-run local-loop` (fresh implementer + fresh 2-pass review scoped strictly to that task's diff), then merges updates from `main`, runs the Full gate once, marks the plan complete, pushes, opens the final PR, and waits for CI:
 
 ```text
 /bs-run exec plans/v1.8.0/auth-plan.md
-/bs-run exec --auto plans/v1.8.0/auth-plan.md     # Auto-merges passing phase PRs
 ```
-The final PR into `main` is always left for you to review and merge, even with `--auto`; the run ends by reporting its URL and CI result.
+The final PR into `main` is always left for you to review and merge; the run ends by reporting its URL and CI result. Existing plans that contain `### Phase` headings keep working as flat task lists.
 
-If your working tree is dirty, `/bs-run exec` stops and lists the files instead of touching them. Even with `--auto`, it halts if a phase PR is blocked by unresolved bugs, failing CI, or an unreachable reviewer. To continue, either fix the PR yourself and mark it ready for review, or re-run with `--user-granted` to allow one more fix turn and a fresh review; re-running `/bs-run exec` (or `/bs-run loop` for a standalone task) then picks up at that PR instead of redoing the phase.
+If your working tree is dirty, `/bs-run exec` stops and lists the files instead of touching them. It halts immediately if any task ends blocked by unresolved bugs or an unreachable reviewer, or if the final gate or CI fails. Re-running `/bs-run exec` never skips an unreviewed commit: it resumes review on an interrupted task, stays blocked until a fix is committed, and advances to the next unchecked task only after review passes.
 
-### 3. Deliver a task or phase with `/bs-run loop` or `/bs-run local-loop`
+### 3. Deliver a standalone task with `/bs-run loop` or `/bs-run local-loop`
 Runs inside **T3 Code** using separate fresh-context workers so the reviewer never shares the implementer's context:
 
 1. Creates a `<type>/<task-slug>` branch if you start on `main`, runs a fresh implementer with TDD, and verifies commits and gates.

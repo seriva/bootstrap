@@ -10,7 +10,7 @@ from bs_cli.util import BsError, print_json, repo_root, run_gh
 
 _PR_CI_USAGE = """\
 Usage: bs pr ci <branch>
-       bs pr body --summary-file <file> (--plan <plan> --phase <N> | --task "<task>") [--implementer-reply <file>] [--gate "<line>"]...
+       bs pr body --summary-file <file> (--plan <plan> | --task "<task>") [--implementer-reply <file>] [--gate "<line>"]...
 `pr ci` watches the checks of <branch>'s PR (gh pr checks --watch --fail-fast) and prints one line:
   pass | skipped | fail <check>,... | conflict | none-configured
 Exit: 0 ok, 2 usage or not a repo, 3 gh failed after its retries (e.g. no PR for <branch>).

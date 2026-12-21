@@ -4,8 +4,8 @@ Shared conventions referenced by all `bs-*` skills and role briefs. Writer rules
 
 ## Terms
 Every `bs-*` doc and role brief uses these words and placeholders in exactly this sense.
-- **Notation**: `$VAR` is a value from your prompt or an earlier step (`$TARGET_REPO`, `$WORKING_BRANCH`, `$BASE_BRANCH`, `$PLAN_FILE`; prompts name them without `$`). `<…>` is a value you fill in; `<BASE>` is the ref diffed against (`origin/$BASE_BRANCH` in workflows).
-- **Writer diff**: what a writer's own changes are: `git diff "$(git merge-base "origin/$BASE_BRANCH" HEAD)"`, which includes uncommitted edits; standalone `/bs-task` uses `git diff HEAD` plus its task commits. Reviewers judge the diff under review.
+- **Notation**: `$VAR` is a value from your prompt or an earlier step (`$TARGET_REPO`, `$WORKING_BRANCH`, `$BASE`, `$PLAN_FILE`; prompts name them without `$`). `<…>` is a value you fill in; `<BASE>` is the ref or commit diffed against (`origin/$BASE_BRANCH` in `loop`, the given `BASE` ref/SHA in `local-loop`).
+- **Writer diff**: what a writer's own changes are: `git diff "$(git merge-base "<BASE>" HEAD)"`, which includes uncommitted edits; standalone `/bs-task` uses `git diff HEAD` plus its task commits. Reviewers judge the diff under review.
 - **Behavioural**: wrong output, crash, broken build, valid input rejected, or invalid input accepted.
 - **Blocking**: a reproduced problem this diff must not ship with. Any one of:
   1. **Caused by the diff**: it fails on the diff but not the same way on `<BASE>` (new, or worse than before).
@@ -57,10 +57,10 @@ For every role brief (`Implementer`, `Defect Fixer`, `Code Reviewer (Pass 1)`, `
 Follow **Audiences** (AGENTS.md), **Changelog** (AGENTS.md), and **Docs** (AGENTS.md). In addition:
 1. **Start the `CHANGELOG.md` entry** from the plan's **Release note:** header line when it has one. Otherwise write it from the user's perspective before rereading the commits or the plan.
 2. **One `## [Unreleased]` entry per plan**:
-   - Once a phase changes user-facing behaviour (or on the final phase), rewrite that entry in place to say what works as of this phase. Never claim something is documented or works on targets a later phase handles, and never add a bullet for fixing a regression this unreleased work introduced.
-   - Purely internal phases skip `CHANGELOG.md` until a user-facing phase lands.
+   - Once a task changes user-facing behaviour (or on the final task), rewrite that entry in place to say what works as of this task. Never claim something is documented or works on targets a later task handles, and never add a bullet for fixing a regression this unreleased work introduced.
+   - Purely internal tasks skip `CHANGELOG.md` until a user-facing task lands.
    - Split it only for a separate user-facing feature or a `**Breaking:**` entry under `### Changed` (needed when programs or builds that used to work now fail).
-3. **Update `README.md` and `docs/`** when behaviour changed; in a multi-phase plan, in the phase that schedules it (normally the last that changes behaviour).
+3. **Update `README.md` and `docs/`** when behaviour changed; in a plan, in the task that changes the behaviour.
 
 ## Follow-ups
 **Same root, same fix**: **Scope** (AGENTS.md), where a mechanism the current diff changes counts as the one being fixed.
@@ -70,7 +70,7 @@ Follow **Audiences** (AGENTS.md), **Changelog** (AGENTS.md), and **Docs** (AGENT
 **How to record**:
 - Write each one as `**<Area>:** <defect in one sentence>. Repro: `<snippet or command>` → got `<actual>`, want `<expected>`.`
 - Reviewers list them under `### Follow-up`; the orchestrator runs `"{{BS_CLI}}" review followups <branch> <reply.md>...`, which appends them to `$TARGET_REPO/plans/follow-ups.md` with the branch as provenance.
-- By hand (standalone `/bs-task`): append `- <entry> (<branch>, <plan-slug Phase N | standalone>)` to that file (create it with `# Follow-ups` if missing).
+- By hand (standalone `/bs-task`): append `- <entry> (<branch>, <plan-slug Task N | standalone>)` to that file (create it with `# Follow-ups` if missing).
 - An entry ending ` — deferred (…): <reason>` was deferred by the user in `/bs-plan follow-ups`; leave it as is.
 
 **Side sightings** (defects you notice while working):

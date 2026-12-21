@@ -29,13 +29,13 @@ Domains:
   prompt   Render fresh-context worker prompts for built-in or .bootstrap/roles/ roles
   plan     plan state [active|<plan>] | plan drift <plan> <base> | plan branch <plan>
   review   review state|get|record|set|ci|check
-  pr       pr ci <branch> | pr body --summary-file <file> (--plan <plan> --phase <N> | --task "<task>") [...]
+  pr       pr ci <branch> | pr body --summary-file <file> (--plan <plan> | --task "<task>") [...]
   tree     tree hash | dirty | baseline -- <paths...>
   branch   branch create <type>/<task-slug> [--base <branch>] [--local]
   commit   Safe allow-listed commit with hook checks
   worktree worktree add <ref> [<label>] | remove <dir>
   diff     diff target [<target>] | cleanup <workdir> <N>
-  verify   verify commits ... | mark-gated --branch <branch>
+  verify   verify commits ... | mark-gated|mark-reviewed|mark-blocked --branch <branch>
   gate     gate run [-- <cmd...> | -c "<cmd>"]
   role     role resolve --host <p> --role <r> [options]
   models   models [--host <p>] [options]: show model settings and the model each role resolves to

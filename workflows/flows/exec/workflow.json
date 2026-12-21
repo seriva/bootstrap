@@ -11,13 +11,10 @@
     "PLAN_BRANCH": "{plan_branch}",
     "PLAN_STATE": "{plan_state_line}",
     "BASE_BRANCH": "{base_branch}",
-    "PHASE": "{phase}",
-    "PHASE_NAME": "{phase_name}",
-    "PHASE_BRANCH": "{phase_branch}",
-    "DRIFT": "{drift}",
-    "PR_STATE": "{pr_state}",
-    "PR_GATE": "{pr_gate}",
-    "PR_CI": "{pr_ci}"
+    "TASK_ID": "{task_id}",
+    "TASK_TITLE": "{task_title}",
+    "TASK_SINCE": "{task_since_short}",
+    "DRIFT": "{drift}"
   },
   "states": {
     "select_plan": {
@@ -26,7 +23,7 @@
       "transitions": [
         {
           "trigger": "dirty_tree",
-          "target": "phase_blocked",
+          "target": "plan_blocked",
           "when": { "dirty": true },
           "set": {
             "blocked_next": "working tree is dirty (or .probes/ exists): stop and list the paths without touching them"
@@ -91,7 +88,7 @@
       ]
     },
     "check_plan_state": {
-      "description": "Check `bs plan state`, drift, and any open phase PR.",
+      "description": "Check legacy phase branches, unreviewed/blocked task commits, plan state, and drift.",
       "action": "evaluate",
       "transitions": [
         {
@@ -103,109 +100,54 @@
           }
         },
         {
+          "trigger": "legacy_phase_branches",
+          "target": "plan_blocked",
+          "when": { "legacy_phase_branches": { "present": true } },
+          "set": {
+            "blocked_next": "unmerged legacy phase branch(es) found ({legacy_phase_branches}): merge or close their phase PR(s) into `{plan_branch}` and delete those branches before continuing"
+          }
+        },
+        {
+          "trigger": "task_blocked",
+          "target": "plan_blocked",
+          "when": { "task_blocked": true },
+          "set": {
+            "blocked_next": "`{task_line}` on `{plan_branch}` (since `{task_since_short}`) is blocked ({task_blocked_reason}): fix and commit on `{plan_branch}`, then re-run `/bs-run exec` to verify and review"
+          }
+        },
+        {
+          "trigger": "resume_unreviewed_task",
+          "target": "run_task_loop",
+          "when": { "unreviewed": true },
+          "set": {
+            "RESUME": "true",
+            "task_next": "unreviewed commits exist on `{plan_branch}` since `{task_since_short}` (`{task_line}`): never skip review; resume `/bs-run local-loop` via NEXT_CMD"
+          }
+        },
+        {
           "trigger": "plan_finishing",
           "target": "finalize_plan",
           "when": { "plan_state": "finishing" }
         },
         {
-          "trigger": "phase_pr_ready_ci_skipped",
-          "target": "ask_ci_skipped",
-          "when": { "pr_state": "ready", "pr_ci": "skipped", "ci_skipped_ok": { "ne": true } }
-        },
-        {
-          "trigger": "phase_pr_ready_auto",
-          "target": "auto_merge_phase",
-          "guard": "--fact auto=true",
-          "when": { "pr_state": "ready", "auto": true }
-        },
-        {
-          "trigger": "phase_pr_ready_manual",
-          "target": "awaiting_human_merge",
-          "when": { "pr_state": "ready" }
-        },
-        {
-          "trigger": "phase_pr_in_review",
-          "target": "run_phase_loop",
-          "when": { "pr_state": { "in": ["in-review", "fix-used"] } },
-          "set": {
-            "RESUME": "true",
-            "loop_extra_flags": "",
-            "loop_next": "open phase PR for `{phase_branch}` is `{pr_state}`: never re-implement; check out and pull `{phase_branch}`, then resume `/bs-run loop` via `bs next --workflow loop`"
-          }
-        },
-        {
-          "trigger": "phase_pr_blocked_granted",
-          "target": "run_phase_loop",
-          "guard": "--fact user_granted=true",
-          "when": { "pr_state": "gated", "pr_gate": "BLOCKED_BY_DEFECTS", "user_granted": true },
-          "set": {
-            "RESUME": "true",
-            "USER_GRANTED": "true",
-            "loop_extra_flags": " --fact user_granted=true",
-            "loop_next": "check out and pull `{phase_branch}` and run the user-granted Fix Turn + finalize via `bs next --workflow loop --fact user_granted=true`"
-          }
-        },
-        {
-          "trigger": "phase_pr_gated_blocked",
-          "target": "phase_blocked",
-          "when": { "pr_state": "gated" },
-          "set": {
-            "blocked_next": "phase PR for `{phase_branch}` is gated (`{pr_gate}`); report the PR URL and state, and stop"
-          }
-        },
-        {
-          "trigger": "phase_pr_draft_blocked",
-          "target": "phase_blocked",
-          "when": { "pr_state": "draft" },
-          "set": {
-            "blocked_next": "phase PR for `{phase_branch}` is in state `{pr_state}`; report the PR URL and state, and stop"
-          }
-        },
-        {
-          "trigger": "phase_ready_to_run",
-          "target": "run_phase_loop",
-          "when": { "pr_state": { "in": ["none", "merged", "closed"] } },
+          "trigger": "task_ready_to_run",
+          "target": "run_task_loop",
+          "when": { "plan_state": "open" },
           "set": {
             "RESUME": "false",
-            "loop_extra_flags": "",
-            "loop_next": "run `/bs-run loop` for Phase {phase} on `{phase_branch}` against `{plan_branch}`{drift_note}"
+            "task_next": "run `/bs-run local-loop` for `{task_line}` on `{plan_branch}` (since `{task_since_short}`){drift_note}"
           }
         }
       ]
     },
-    "run_phase_loop": {
-      "description": "Execute `/bs-run loop` for Phase N (or resume an open in-review phase PR).",
+    "run_task_loop": {
+      "description": "Execute `/bs-run local-loop` for the next unchecked task (or resume an unreviewed task) on the plan branch.",
       "action": "run_workflow",
-      "rules_ref": "rules.md#run-phase-loop",
-      "next_cmd": "\"{cli}\" next --workflow loop --branch \"{phase_branch}\" --base \"{plan_branch}\" --plan \"{plan_file}\" --phase \"{phase}\"{loop_extra_flags}",
-      "next": "{loop_next}",
+      "rules_ref": "rules.md#run-task-loop",
+      "next_cmd": "\"{cli}\" next --workflow local-loop --branch \"{plan_branch}\" --base \"{base_or_main}\" --plan \"{plan_file}\"{task_id_flag} --since \"{task_since}\"",
+      "next": "{task_next}",
       "transitions": [
-        { "trigger": "loop_finished", "target": "check_plan_state" }
-      ]
-    },
-    "ask_ci_skipped": {
-      "description": "Phase PR passed review but CI skipped every check: ask whether to continue without phase CI or stop to fix the workflow `if:`.",
-      "action": "ask_user",
-      "next": "phase PR for `{phase_branch}` passed review but CI skipped every check (a workflow `if:` excludes the branch): ask the user once, even with `auto=true`, whether to continue without phase CI for the rest of this run (then pass `--fact ci_skipped_ok=true` on this and every later `bs next`) or stop to remove the `if:` filter (`--fact ci_skipped_ok=false`)",
-      "transitions": [
-        {
-          "trigger": "user_stop",
-          "target": "phase_blocked",
-          "when": { "ci_skipped_ok": false },
-          "set": {
-            "blocked_next": "user stopped: phase PR for `{phase_branch}` is ready but CI skipped every check; report the PR URL and that a workflow `if:` excludes the branch, and stop"
-          }
-        },
-        { "trigger": "user_continue", "target": "check_plan_state", "guard": "--fact ci_skipped_ok=true" }
-      ]
-    },
-    "auto_merge_phase": {
-      "description": "Merge passing phase PR into plan branch and pull before next phase.",
-      "action": "run_command",
-      "next_cmd": "git checkout \"{plan_branch}\" && gh pr merge \"{phase_branch}\" --merge --delete-branch && git pull",
-      "next": "phase PR for `{phase_branch}` is ready and `auto=true` is set: run `{next_cmd}`, then re-check `bs next --workflow exec`",
-      "transitions": [
-        { "trigger": "merged", "target": "check_plan_state" }
+        { "trigger": "task_finished", "target": "check_plan_state" }
       ]
     },
     "finalize_plan": {
@@ -215,7 +157,7 @@
       "next": "all tasks checked ({checked}/{total}): checkout & pull `{plan_branch}`, merge `origin/{base_or_main}`, run Full gate, mark plan Completed (archive if continuous), commit via `bs commit`, push, open final PR (`<=72` chars), and wait for `bs pr ci`",
       "transitions": [
         { "trigger": "final_pr_ready", "target": "final_pr_open" },
-        { "trigger": "final_blocked", "target": "phase_blocked" }
+        { "trigger": "final_blocked", "target": "plan_blocked" }
       ]
     },
     "plan_closed": {
@@ -224,14 +166,8 @@
       "terminal": true,
       "next": "{closed_next}"
     },
-    "awaiting_human_merge": {
-      "description": "Phase PR passed and awaits human merge before next phase.",
-      "action": "stop",
-      "terminal": true,
-      "next": "phase PR for `{phase_branch}` is ready; report the PR URL and wait for human merge"
-    },
-    "phase_blocked": {
-      "description": "Execution halted due to blocked PR, dirty tree, or user stop.",
+    "plan_blocked": {
+      "description": "Execution halted due to blocked task, unmerged legacy phase branch, failing gate/CI, or dirty tree.",
       "action": "stop",
       "terminal": true,
       "next": "{blocked_next}"

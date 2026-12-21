@@ -11,7 +11,8 @@
   },
   "emit_optional": {
     "PLAN_FILE": "{plan}",
-    "PHASE": "{phase}"
+    "TASK_ID": "{task_id}",
+    "DIFF_BASE": "{diff_base}"
   },
   "states": {
     "preflight": {
@@ -61,7 +62,7 @@
           "target": "blocked_by_defects",
           "when": { "pass2_status": "blocked" },
           "set": {
-            "blocked_next": "Pass 2+ left Blocking findings on local branch `{branch}`; report findings and stop without pushing"
+            "blocked_next": "run `\"{cli}\" verify mark-blocked --branch \"{branch}\"` and report the Pass 2+ Blocking findings on local branch `{branch}` without pushing"
           }
         },
         {
@@ -112,14 +113,14 @@
       "next": "stop and report uncommitted paths (and child thread if a worker stopped mid-run); never stash, discard, or commit them yourself"
     },
     "implement": {
-      "description": "Dispatch fresh Implementer or Phase Implementer via delegate_task.",
+      "description": "Dispatch fresh Implementer via delegate_task.",
       "action": "dispatch",
       "role": "implementer",
-      "role_fact": "implement_role",
+      "route_role": "implementer",
       "verify": "writer",
       "rules_ref": "rules.md#implement",
-      "next_cmd": "\"{cli}\" prompt {implement_role} --branch \"{branch}\" --base \"{base_ref}\"{extra_prompt_flags}",
-      "next": "ensure `{branch}` is checked out from `{base_ref}`, record PRE_WORK_SHA, and dispatch {implement_role} via delegate_task using NEXT_CMD",
+      "next_cmd": "\"{cli}\" prompt implementer --branch \"{branch}\" --base \"{diff_base}\"{extra_prompt_flags}",
+      "next": "ensure `{branch}` is checked out, record PRE_WORK_SHA, and dispatch implementer via delegate_task using NEXT_CMD",
       "transitions": [
         { "trigger": "worker_done", "target": "verify_commits" },
         { "trigger": "worker_interrupted", "target": "interrupted_worker" }
@@ -132,7 +133,7 @@
         "HEAD": "{head_short}",
         "VERIFY_ROLE": "{verify_role}"
       },
-      "next_cmd": "\"{cli}\" verify commits --branch \"{branch}\" --base \"{base_ref}\" --role {verify_role} --since \"<PRE_WORK_SHA>\" --gate-line \"<last line>\"",
+      "next_cmd": "\"{cli}\" verify commits --branch \"{branch}\" --base \"{diff_base}\" --role {verify_role}{plan_flag} --since \"<PRE_WORK_SHA>\" --gate-line \"<last line>\"",
       "next": "HEAD ({head_short}) is not yet verified: run NEXT_CMD, execute the required gate for its GATE output, and once green run `\"{cli}\" verify mark-gated --branch \"{branch}\"` before continuing",
       "transitions": [
         { "trigger": "fix_gate_green", "target": "pass2_review", "guard": "fix_used=true + HEAD verified" },
@@ -141,13 +142,13 @@
       ]
     },
     "pass1_review": {
-      "description": "Dispatch fresh Code Reviewer (Pass 1) locally against BASE_REF.",
+      "description": "Dispatch fresh Code Reviewer (Pass 1) locally against DIFF_BASE.",
       "action": "dispatch",
       "role": "reviewer",
       "route_role": "reviewer",
       "verify": "readonly",
       "rules_ref": "rules.md#pass1-review",
-      "next_cmd": "\"{cli}\" prompt reviewer --base \"{base_ref}\" --target \"git diff {base_ref}...HEAD\" --pass 1{plan_flag}",
+      "next_cmd": "\"{cli}\" prompt reviewer --base \"{diff_base}\" --target \"git diff {diff_base}...HEAD\" --pass 1{plan_flag}",
       "next": "dispatch Code Reviewer (Pass 1) via delegate_task using NEXT_CMD, run `review check --pass 1 <reply.md>` (settle any YOUR_CALL items with the user first, per the rules), and re-run `next` with `--fact review_status=<SUMMARY>`",
       "transitions": [
         {
@@ -176,7 +177,7 @@
       "route_role": "fixer",
       "verify": "writer",
       "rules_ref": "rules.md#fix-turn",
-      "next_cmd": "\"{cli}\" prompt fixer --branch \"{branch}\" --base \"{base_ref}\" --findings-file <findings.md>",
+      "next_cmd": "\"{cli}\" prompt fixer --branch \"{branch}\" --base \"{diff_base}\"{extra_prompt_flags} --findings-file <findings.md>",
       "next": "dispatch Defect Fixer via delegate_task, verify commits and gate locally, then re-run `next` with `--fact fix_used=true --fact fix_shas=<shas>`",
       "transitions": [
         { "trigger": "fix_verified", "target": "pass2_review" },
@@ -193,7 +194,7 @@
       "emit": {
         "FIX_SHAS": "{fix_shas}"
       },
-      "next_cmd": "\"{cli}\" prompt verifier --branch \"{branch}\" --base \"{base_ref}\" --pass 2 --no-pr-state --fix-shas \"{fix_shas}\" --findings-file <findings.md>",
+      "next_cmd": "\"{cli}\" prompt verifier --branch \"{branch}\" --base \"{diff_base}\" --pass 2 --no-pr-state --fix-shas \"{fix_shas}\" --findings-file <findings.md>",
       "next": "dispatch Code Reviewer (Pass 2, terminal) via delegate_task using NEXT_CMD, run `review check --pass 2 --accept \"<item>\"... <reply.md>`, and re-run `next` with `--fact pass2_status=<SUMMARY>`",
       "transitions": [
         {
@@ -212,7 +213,7 @@
           "target": "blocked_by_defects",
           "when": { "pass2_status": "blocked" },
           "set": {
-            "blocked_next": "Pass 2+ left Blocking findings on local branch `{branch}`; report findings and stop without pushing"
+            "blocked_next": "run `\"{cli}\" verify mark-blocked --branch \"{branch}\"` and report the Pass 2+ Blocking findings on local branch `{branch}` without pushing"
           }
         },
         { "trigger": "pass2_done", "target": "done" }
@@ -222,7 +223,7 @@
       "description": "Local implementation, verification gate, and fresh review completed.",
       "action": "stop",
       "terminal": true,
-      "next": "run `\"{cli}\" review followups \"{branch}\" <reply.md>...` with every review reply and, if it added any, commit `docs(<scope>): record review follow-ups` via `\"{cli}\" commit`; then report verified local branch `{branch}`, the review verdict, and the follow-ups recorded (never push or open a PR; for another task on this branch pass `--fact since={head_short}` or start a fresh branch from `{base}`)"
+      "next": "run `\"{cli}\" review followups \"{branch}\" <reply.md>...` with every review reply and, if it added any, commit `docs(<scope>): record review follow-ups` via `\"{cli}\" commit`; then run `\"{cli}\" verify mark-reviewed --branch \"{branch}\"` and report verified local branch `{branch}`, the review verdict, and the follow-ups recorded (never push or open a PR; for another task on this branch pass `--fact since={head_short}` or start a fresh branch from `{base}`)"
     },
     "blocked_by_defects": {
       "description": "Stopped locally due to unresolved defects or red gate.",

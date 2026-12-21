@@ -507,37 +507,18 @@ class WorkflowEngineAndPromptTests(BsTestCase):
 
         # Simulate checking out feat/alpha
         self._git("checkout", "-q", "-b", "feat/alpha")
+        head_full = self._git("rev-parse", "HEAD")
         r = self._bs("--json", "next", "--workflow", "exec", "--plan", "plans/alpha-plan.md")
         d = json.loads(r.stdout)
-        self.assertEqual(d["STATE"], "run_phase_loop")
-        self.assertEqual(d["PHASE"], 1)
-        self.assertEqual(d["PHASE_NAME"], "Core")
-        self.assertEqual(d["PHASE_BRANCH"], "feat/alpha-phase-1")
+        self.assertEqual(d["STATE"], "run_task_loop")
+        self.assertEqual(d["TASK_ID"], "1.1")
+        self.assertEqual(d["TASK_TITLE"], "build")
+        self.assertEqual(d["TASK_SINCE"], head_full[:7])
         self.assertEqual(d["RESUME"], "false")
-
-        # Ready phase PR with auto=true -> auto_merge_phase; without -> awaiting_human_merge
-        self._write_pr("OPEN", False, "**Gate:** PASSED")
-        r_auto = self._bs("--json", "next", "--workflow", "exec", "--plan", "plans/alpha-plan.md", "--fact", "auto=true")
-        self.assertEqual(json.loads(r_auto.stdout)["STATE"], "auto_merge_phase")
-        r_man = self._bs("--json", "next", "--workflow", "exec", "--plan", "plans/alpha-plan.md")
-        self.assertEqual(json.loads(r_man.stdout)["STATE"], "awaiting_human_merge")
-
-        # Ready phase PR whose CI skipped every check -> ask the user even with auto=true
-        self._write_pr("OPEN", False, "**Gate:** PASSED (1 pass; CI: skipped, no check ran)")
-        exec_args = ("--json", "next", "--workflow", "exec", "--plan", "plans/alpha-plan.md")
-        d_skip = json.loads(self._bs(*exec_args, "--fact", "auto=true").stdout)
-        self.assertEqual(d_skip["STATE"], "ask_ci_skipped")
-        self.assertEqual(d_skip["ACTION"], "ask_user")
-        self.assertEqual(d_skip["PR_CI"], "skipped")
-        self.assertIn("ci_skipped_ok=true", d_skip["next"])
-        ok_auto = json.loads(self._bs(*exec_args, "--fact", "auto=true", "--fact", "ci_skipped_ok=true").stdout)
-        self.assertEqual(ok_auto["STATE"], "auto_merge_phase")
-        ok_man = json.loads(self._bs(*exec_args, "--fact", "ci_skipped_ok=true").stdout)
-        self.assertEqual(ok_man["STATE"], "awaiting_human_merge")
-        stop = json.loads(self._bs(*exec_args, "--fact", "auto=true", "--fact", "ci_skipped_ok=false").stdout)
-        self.assertEqual(stop["STATE"], "phase_blocked")
-        self.assertIn("user stopped", stop["next"])
-        self._clear_pr()
+        self.assertIn("--workflow local-loop", d["NEXT_CMD"])
+        self.assertIn('--plan "plans/alpha-plan.md"', d["NEXT_CMD"])
+        self.assertIn('--task-id "1.1"', d["NEXT_CMD"])
+        self.assertIn(f'--since "{head_full}"', d["NEXT_CMD"])
 
         # Standalone review without delegate -> run_inline; with reachable -> dispatch
         r_rev_inline = self._bs("--json", "next", "--workflow", "review", "--fact", "standalone=true")
@@ -550,20 +531,25 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.assertEqual(d_rev["NOTE"], "none")
         self.assertTrue(any("DIFF_NOTE=last-commit" in r for r in d_rev["RULES"]))
 
-        # Prompt rendering for all 5 roles
+        # Prompt rendering for all 4 roles (standalone and plan task)
         findings_file = os.path.join(self.tmp, "findings.md")
         with open(findings_file, "w", encoding="utf-8") as f:
             f.write("- Crash in parser on nil input")
 
         for args in (
             ("prompt", "implementer", "--branch", "feat/x", "--base", "main", "--task", "Fix parser"),
-            ("prompt", "phase-implementer", "--branch", "feat/alpha-phase-1", "--base", "feat/alpha", "--plan", "plans/alpha-plan.md", "--phase", "1"),
+            ("prompt", "implementer", "--branch", "feat/alpha", "--base", head_full, "--plan", "plans/alpha-plan.md", "--task-id", "1.1"),
             ("prompt", "reviewer", "--base", "main"),
             ("prompt", "fixer", "--branch", "feat/x", "--base", "main", "--findings-file", findings_file),
+            ("prompt", "fixer", "--branch", "feat/alpha", "--base", head_full, "--plan", "plans/alpha-plan.md", "--task-id", "1.1", "--findings-file", findings_file),
         ):
             pr = self._bs(*args)
             self.assertEqual(pr.returncode, 0, f"{args}: {pr.stderr}")
             self.assertNotIn("{{BS_", pr.stdout)
+        plan_prompt = self._bs("prompt", "implementer", "--branch", "feat/alpha", "--base", head_full, "--plan", "plans/alpha-plan.md", "--task-id", "1.1")
+        self.assertIn("`PLAN_FILE`: `plans/alpha-plan.md`", plan_prompt.stdout)
+        self.assertIn("Task 1.1: build of plans/alpha-plan.md", plan_prompt.stdout)
+        self.assertIn(f"`BASE`: `{head_full}`", plan_prompt.stdout)
 
         # Verifier prompt pulls FIX_SHAS and the accepted items (legacy deferred/gate_changes_kept included) from PR state
         state_block = '<!-- bs-review-state:v1\n{"fix_used":true,"fix_shas":["deadbee"],"passes":["Pass 1","Fix"],"accepted":["Bug D"],"gate_changes_kept":["eslint: rule"]}\n-->'
@@ -851,7 +837,7 @@ class WorkflowEngineAndPromptTests(BsTestCase):
                 "### Tests Changed\nNone\n\n### Gate Changes\nNone\n\nFull gate: exit 0 @ abc1234 (9s)\n"
             )
         res = self._bs(
-            "pr", "body", "--summary-file", summary, "--plan", "plans/gamma-plan.md", "--phase", "2",
+            "pr", "body", "--summary-file", summary, "--plan", "plans/gamma-plan.md",
             "--implementer-reply", reply, "--gate", "`make lint`: exit 0 (2 s)",
         )
         self.assertEqual(res.returncode, 0, res.stderr)
@@ -862,16 +848,19 @@ class WorkflowEngineAndPromptTests(BsTestCase):
             ["## Summary", "## Completed Tasks", "## Quality Gates", "## Implementation Notes",
              "## Review Status: *Automated AI review & fix cycle in progress...*"],
         )
-        self.assertIn("- [x] Task 2.1: polish parser\n- [ ] Task 2.2: polish docs\n", body)
-        for absent in ("Task 1.1", "Task 9.9", "Task 3.1", "Test: `t.py`", "maybe a bug", "### Tests Changed", "### Gate Changes"):
+        self.assertIn("- [x] Task 1.1: core\n- [x] Task 2.1: polish parser\n- [ ] Task 2.2: polish docs\n", body)
+        for absent in ("Task 9.9", "Task 3.1", "Test: `t.py`", "maybe a bug", "### Tests Changed", "### Gate Changes"):
             self.assertNotIn(absent, body)
         self.assertIn("- [x] Full gate: exit 0 @ abc1234 (9s)\n- [x] `make lint`: exit 0 (2 s)\n", body)
         self.assertIn("### Deviations\n\n- Guard moved into a helper.", body)
 
         # Usage errors end in a next: line
+        empty_plan = os.path.join(self.repo, "plans", "empty-plan.md")
+        with open(empty_plan, "w", encoding="utf-8") as f:
+            f.write("# Empty\n\n**Status:** Draft\n\n## Implementation Tasks\n")
         for bad in (
             ("pr", "body", "--summary-file", summary),
-            ("pr", "body", "--summary-file", summary, "--plan", "plans/gamma-plan.md", "--phase", "7"),
+            ("pr", "body", "--summary-file", summary, "--plan", "plans/empty-plan.md"),
             ("pr", "body", "--summary-file", os.path.join(self.tmp, "missing.md"), "--task", "x"),
         ):
             r = self._bs(*bad)
@@ -1085,79 +1074,169 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.assertEqual(json.loads(self._bs("--json", "next", "--workflow", "loop").stdout)["STATE"], "already_ready")
         self.assertTrue(os.path.isfile(os.path.join(self.fake_dir, "comments.log")))
 
-    def test_exec_end_to_end_multi_phase_replay(self) -> None:
+    def test_exec_end_to_end_flat_tasks_replay(self) -> None:
         self._init_bare_origin()
         os.makedirs(os.path.join(self.repo, "plans"), exist_ok=True)
         plan_file = os.path.join(self.repo, "plans", "beta-plan.md")
         with open(plan_file, "w", encoding="utf-8") as f:
             f.write(
                 "# Beta\n\n**Status:** Draft\n**Base branch:** main\n\n"
-                "## Implementation Tasks\n\n### Phase 1: Core\n- [ ] Task 1.1: core\n\n"
-                "### Phase 2: Polish\n- [ ] Task 2.1: polish\n"
+                "## Implementation Tasks\n\n- [ ] Task 1: core\n- [ ] Task 2: polish\n"
             )
         self._git("add", "plans/beta-plan.md")
         self._git("commit", "-q", "-m", "docs: add beta plan")
         self._git("push", "-q", "origin", "main")
 
-        # Main -> setup_plan_branch -> actually run `bs plan branch plans/beta-plan.md`
+        gh_calls = os.path.join(self.fake_dir, "calls")
+        if os.path.exists(gh_calls):
+            os.unlink(gh_calls)
+
+        # Main -> setup_plan_branch -> run `bs plan branch plans/beta-plan.md`
         e0 = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
         self.assertEqual(e0["STATE"], "setup_plan_branch")
         pb = self._bs("plan", "branch", "plans/beta-plan.md")
         self.assertEqual(pb.returncode, 0, pb.stderr)
         self.assertEqual(self._git("rev-parse", "--abbrev-ref", "HEAD"), "feat/beta")
 
-        # Phase 1 ready to run -> PR states (in-review, fix-used, gated:BLOCKED_BY_DEFECTS, --user-granted, ready)
+        # Task 1 ready to run via local-loop on feat/beta (no gh calls)
+        since1 = self._git("rev-parse", "HEAD")
         e1 = json.loads(self._bs("--json", "next", "--workflow", "exec", "--plan", "plans/beta-plan.md").stdout)
-        self.assertEqual(e1["STATE"], "run_phase_loop")
-        self.assertEqual(e1["PHASE"], 1)
-        self.assertEqual(e1["PHASE_BRANCH"], "feat/beta-phase-1")
+        self.assertEqual(e1["STATE"], "run_task_loop")
+        self.assertEqual(e1["RESUME"], "false")
+        self.assertEqual(e1["TASK_ID"], "1")
+        self.assertEqual(e1["TASK_TITLE"], "core")
+        self.assertIn(f'--since "{since1}"', e1["NEXT_CMD"])
 
-        p1_pr = os.path.join(self.fake_dir, "pr-feat_beta-phase-1.json")
-        with open(p1_pr, "w", encoding="utf-8") as f:
-            json.dump({"state": "OPEN", "isDraft": True, "baseRefName": "feat/beta", "body": "## Review Status: *Automated AI review & fix cycle in progress...*", "commits": []}, f)
-        e1_rev = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
-        self.assertEqual(e1_rev["STATE"], "run_phase_loop")
-        self.assertEqual(e1_rev["RESUME"], "true")
+        # An unmerged legacy phase branch blocks exec instead of being silently abandoned.
+        self._git("checkout", "-q", "-b", "feat/beta-phase-1")
+        self.commit_file(self.repo, "legacy.py", "legacy = 1\n", "feat: legacy phase work")
+        self._git("checkout", "-q", "feat/beta")
+        e_legacy = json.loads(self._bs("--json", "next", "--workflow", "exec", "--plan", "plans/beta-plan.md").stdout)
+        self.assertEqual(e_legacy["STATE"], "plan_blocked")
+        self.assertIn("feat/beta-phase-1", e_legacy["next"])
+        self._git("branch", "-D", "feat/beta-phase-1")
 
-        with open(p1_pr, "w", encoding="utf-8") as f:
-            json.dump({"state": "OPEN", "isDraft": True, "baseRefName": "feat/beta", "body": "## Review Status\n\n**Gate:** BLOCKED_BY_DEFECTS (2 passes)", "commits": []}, f)
-        self.assertEqual(json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)["STATE"], "phase_blocked")
-        e1_gr = json.loads(self._bs("--json", "next", "--workflow", "exec", "--fact", "user_granted=true").stdout)
-        self.assertEqual(e1_gr["STATE"], "run_phase_loop")
-        self.assertEqual(e1_gr["USER_GRANTED"], "true")
+        # Drive local-loop for Task 1: implement -> commit + check off
+        ll_base_args = (
+            "--json", "next", "--workflow", "local-loop", "--branch", "feat/beta", "--base", "main",
+            "--plan", "plans/beta-plan.md", "--task-id", "1", "--since", since1,
+            "--host", "claude", "--reachable", "claude",
+        )
+        t1_imp = json.loads(self._bs(*ll_base_args).stdout)
+        self.assertEqual(t1_imp["STATE"], "implement")
+        self.assertEqual(t1_imp["DIFF_BASE"], since1)
+        self.assertIn(f'--base "{since1}"', t1_imp["NEXT_CMD"])
+        self.assertIn('--plan "plans/beta-plan.md" --task-id "1"', t1_imp["NEXT_CMD"])
 
-        with open(p1_pr, "w", encoding="utf-8") as f:
-            json.dump({"state": "OPEN", "isDraft": False, "baseRefName": "feat/beta", "body": "## Review Status\n\n**Gate:** PASSED (2 passes)", "commits": []}, f)
-        self.assertEqual(json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)["STATE"], "awaiting_human_merge")
-        e1_auto = json.loads(self._bs("--json", "next", "--workflow", "exec", "--fact", "auto=true").stdout)
-        self.assertEqual(e1_auto["STATE"], "auto_merge_phase")
-        subprocess.run(["gh", "pr", "merge", "feat/beta-phase-1"], cwd=self.repo, env=self.env, check=True)
-
-        # Check off Phase 1 -> Phase 2
+        with open(os.path.join(self.repo, "core.py"), "w", encoding="utf-8") as f:
+            f.write("core = 1\n")
         with open(plan_file, "w", encoding="utf-8") as f:
             f.write(
                 "# Beta\n\n**Status:** In Progress\n**Base branch:** main\n\n"
-                "## Implementation Tasks\n\n### Phase 1: Core\n- [x] Task 1.1: core\n\n"
-                "### Phase 2: Polish\n- [ ] Task 2.1: polish\n"
+                "## Implementation Tasks\n\n- [x] Task 1: core\n- [ ] Task 2: polish\n"
             )
-        self._git("add", "plans/beta-plan.md")
-        self._git("commit", "-q", "-m", "docs: check phase 1")
+        self._git("add", "core.py", "plans/beta-plan.md")
+        self._git("commit", "-q", "-m", "feat(beta): core (Task 1)")
+
+        # Re-running exec before Task 1's review finishes must resume Task 1 (never skip to Task 2).
+        e1_unrev = json.loads(self._bs("--json", "next", "--workflow", "exec", "--plan", "plans/beta-plan.md").stdout)
+        self.assertEqual(e1_unrev["STATE"], "run_task_loop")
+        self.assertEqual(e1_unrev["RESUME"], "true")
+        self.assertEqual(e1_unrev["TASK_ID"], "1")
+        self.assertIn(f'--since "{since1}"', e1_unrev["NEXT_CMD"])
+
+        # Marking Task 1 blocked halts exec on plan_blocked until a new fix commit lands.
+        self.assertEqual(self._bs("verify", "mark-blocked", "--branch", "feat/beta").returncode, 0)
+        e1_blk = json.loads(self._bs("--json", "next", "--workflow", "exec", "--plan", "plans/beta-plan.md").stdout)
+        self.assertEqual(e1_blk["STATE"], "plan_blocked")
+        self.assertIn("BLOCKED_BY_DEFECTS", e1_blk["next"])
+
+        # Fixing Task 1 unblocks exec into resuming review from since1.
+        self.commit_file(self.repo, "core.py", "core = 2\n", "fix(beta): address review feedback")
+        c1_fix = self._git("rev-parse", "--short", "HEAD")
+        e1_res = json.loads(self._bs("--json", "next", "--workflow", "exec", "--plan", "plans/beta-plan.md").stdout)
+        self.assertEqual(e1_res["STATE"], "run_task_loop")
+        self.assertEqual(e1_res["RESUME"], "true")
+        self.assertEqual(e1_res["TASK_ID"], "1")
+        self.assertIn(f'--since "{since1}"', e1_res["NEXT_CMD"])
+
+        t1_ver = json.loads(self._bs(*ll_base_args).stdout)
+        self.assertEqual(t1_ver["STATE"], "verify_commits")
+        self.assertIn('--plan "plans/beta-plan.md"', t1_ver["NEXT_CMD"])
+        vc1 = self._bs(
+            "verify", "commits", "--branch", "feat/beta", "--base", since1, "--role", "implementer",
+            "--plan", "plans/beta-plan.md", "--since", since1, "--gate-line", f"Task gate: exit 0 @ {c1_fix} (3s)",
+        )
+        self.assertEqual(vc1.returncode, 0, vc1.stderr)
+        self.assertIn("GATE=lint-and-tests", vc1.stdout)
+        self.assertIn("REASON=task-gate-verified", vc1.stdout)
+        self.assertEqual(self._bs("verify", "mark-gated", "--branch", "feat/beta").returncode, 0)
+
+        t1_rev = json.loads(self._bs(*ll_base_args).stdout)
+        self.assertEqual(t1_rev["STATE"], "pass1_review")
+        self.assertIn(f"git diff {since1}...HEAD", t1_rev["NEXT_CMD"])
+        t1_done = json.loads(self._bs(*ll_base_args, "--fact", "review_status=clean").stdout)
+        self.assertEqual(t1_done["STATE"], "done")
+        self.assertIn("verify mark-reviewed", t1_done["next"])
+        self.assertEqual(self._bs("verify", "mark-reviewed", "--branch", "feat/beta").returncode, 0)
+
+        # Back in exec -> Task 2 with new --since pointing at Task 1's reviewed HEAD, still zero gh calls
+        since2 = self._git("rev-parse", "HEAD")
         e2 = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
-        self.assertEqual(e2["STATE"], "run_phase_loop")
-        self.assertEqual(e2["PHASE"], 2)
-        self.assertEqual(e2["PHASE_BRANCH"], "feat/beta-phase-2")
+        self.assertEqual(e2["STATE"], "run_task_loop")
+        self.assertEqual(e2["RESUME"], "false")
+        self.assertEqual(e2["TASK_ID"], "2")
+        self.assertIn(f'--since "{since2}"', e2["NEXT_CMD"])
+        t2_imp = json.loads(
+            self._bs(
+                "--json", "next", "--workflow", "local-loop", "--branch", "feat/beta", "--base", "main",
+                "--plan", "plans/beta-plan.md", "--task-id", "2", "--since", since2,
+                "--host", "claude", "--reachable", "claude",
+            ).stdout
+        )
+        self.assertEqual(t2_imp["STATE"], "implement")
+        self.assertFalse(os.path.exists(gh_calls), "exec task loop must not invoke gh")
 
-        # Check off Phase 2 -> finalize_plan -> Completed -> plan_closed
+        # Check off Task 2 (final task) -> exec must resume review before allowing finalize_plan
         with open(plan_file, "w", encoding="utf-8") as f:
             f.write(
                 "# Beta\n\n**Status:** In Progress\n**Base branch:** main\n\n"
-                "## Implementation Tasks\n\n### Phase 1: Core\n- [x] Task 1.1: core\n\n"
-                "### Phase 2: Polish\n- [x] Task 2.1: polish\n"
+                "## Implementation Tasks\n\n- [x] Task 1: core\n- [x] Task 2: polish\n"
             )
         self._git("add", "plans/beta-plan.md")
-        self._git("commit", "-q", "-m", "docs: check phase 2")
+        self._git("commit", "-q", "-m", "feat(beta): polish (Task 2)")
+        e2_unrev = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
+        self.assertEqual(e2_unrev["STATE"], "run_task_loop")
+        self.assertEqual(e2_unrev["RESUME"], "true")
+        self.assertEqual(e2_unrev["TASK_ID"], "2")
+        self.assertIn(f'--since "{since2}"', e2_unrev["NEXT_CMD"])
+
+        # After mark-reviewed on Task 2 -> finalize_plan
+        self.assertEqual(self._bs("verify", "mark-reviewed", "--branch", "feat/beta").returncode, 0)
         e3 = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
         self.assertEqual(e3["STATE"], "finalize_plan")
+
+        # Merging origin/main during finalize_plan must stay in finalize_plan (never send main's changes into task review).
+        self._git("checkout", "-q", "main")
+        self.commit_file(self.repo, "main_update.py", "m = 1\n", "feat: upstream main change")
+        self._git("push", "-q", "origin", "main")
+        self._git("checkout", "-q", "feat/beta")
+        self._git("merge", "-q", "--no-edit", "origin/main")
+        e3_merged = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
+        self.assertEqual(e3_merged["STATE"], "finalize_plan")
+
+        # Merging a non-base branch still counts as unreviewed.
+        pre_side = self._git("rev-parse", "HEAD")
+        self._git("checkout", "-q", "-b", "feat/side-work", "origin/main")
+        self.commit_file(self.repo, "side.py", "s = 1\n", "feat: unrelated branch")
+        self._git("checkout", "-q", "feat/beta")
+        self._git("merge", "-q", "--no-edit", "feat/side-work")
+        e3_side = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
+        self.assertEqual(e3_side["STATE"], "run_task_loop")
+        self.assertEqual(e3_side["RESUME"], "true")
+        self.assertIn(f'--since "{pre_side}"', e3_side["NEXT_CMD"])
+        self._git("reset", "-q", "--hard", pre_side)
+        self._git("branch", "-D", "feat/side-work")
 
         with open(plan_file, "w", encoding="utf-8") as f:
             f.write("# Beta\n\n**Status:** Completed (2026-12-15)\n**Base branch:** main\n")

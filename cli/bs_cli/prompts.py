@@ -6,7 +6,7 @@ import os
 import re
 from typing import Any
 
-from bs_cli.plan import parse_plan_info
+from bs_cli.plan import parse_plan_tasks
 from bs_cli.review_state import _fetch_body, load_state
 from bs_cli.review import PASS1_SECTIONS, PASSN_SECTIONS
 from bs_cli.schema import resolve_role_doc
@@ -14,14 +14,13 @@ from bs_cli.util import BsError, BsParser, has_ref, load_paths, print_json, repo
 
 _PROMPT_USAGE = """\
 Usage: bs prompt <role> [options]
-  Built-in roles: implementer | phase-implementer | reviewer | fixer | verifier
+  Built-in roles: implementer | reviewer | fixer | verifier
   Custom roles resolve from <repo>/.bootstrap/roles/role-<name>.md (or workflows/roles/).
   --repo <dir>             Target repository root (default: current git repo root)
   --branch <name>          Working branch (default: current git branch)
-  --base <ref>             Base branch or ref (e.g. main or origin/main)
+  --base <ref>             Base branch, ref, or commit SHA (e.g. main, origin/main, or <sha>)
   --plan <plan-file>       Plan file path (repo-relative)
-  --phase <N>              Phase number (for phase-implementer)
-  --phase-name <name>      Phase title (auto-read from --plan if omitted)
+  --task-id <id>           Task ID in --plan (e.g. 1 or 2.1)
   --task <text>            Standalone task description (for implementer or custom role)
   --pass <N>               Pass number for verifier (default: 2)
   --target <diff-cmd>      Diff command for reviewer (e.g. `git diff origin/main...HEAD`)
@@ -93,6 +92,17 @@ def _reply_format(sections: tuple[str, ...], tail: str) -> str:
     )
 
 
+def _plan_task_label(repo: str, plan: str, task_id: str) -> str:
+    rel = plan[2:] if plan.startswith("./") else plan
+    abs_path = os.path.join(repo, rel)
+    if os.path.isfile(abs_path):
+        matches = [t for t in parse_plan_tasks(abs_path) if t["id"] == task_id]
+        if matches:
+            chosen = next((t for t in matches if not t["checked"]), matches[0])
+            return f"{chosen['line']} of {plan}"
+    return f"Task {task_id} of {plan}"
+
+
 def build_prompt(role: str, opts: dict[str, Any]) -> str:
     paths = load_paths()
     probe_skill = _resolve_probe_skill(paths, opts.get("host", ""), opts.get("probe_skill", ""))
@@ -117,41 +127,38 @@ def build_prompt(role: str, opts: dict[str, Any]) -> str:
 
     base = opts.get("base", "")
     plan = opts.get("plan", "")
-    phase = opts.get("phase", "")
-    phase_name = opts.get("phase_name", "")
+    task_id = opts.get("task_id", "")
     task = opts.get("task", "")
     extra = _read_optional_file(opts.get("extra_file", ""), "--extra-file")
     findings = _read_optional_file(opts.get("findings_file", ""), "--findings-file")
 
-    if role in ("implementer", "phase-implementer"):
+    if role == "implementer":
         if not branch or not base:
             raise BsError(2, f"bs prompt {role}: requires --branch and --base", _PROMPT_NEXT)
-        role_label = "Phase Implementer" if role == "phase-implementer" else "Implementer"
-        if plan and phase:
-            if not phase_name:
-                try:
-                    info = parse_plan_info(repo, plan)
-                    if str(info.get("phase")) == str(phase) and info.get("phase_name"):
-                        phase_name = info["phase_name"]
-                except BsError:
-                    pass
-            name_part = f" ({phase_name})" if phase_name else ""
-            work = f"Phase {phase}{name_part} of {plan}"
+        if plan and task_id:
+            work = _plan_task_label(repo, plan, task_id)
         elif task:
             work = f"standalone task: {task}"
         else:
             raise BsError(
                 2,
-                f"bs prompt {role}: requires either (--plan and --phase) or --task",
+                f"bs prompt {role}: requires either (--plan and --task-id) or --task",
                 _PROMPT_NEXT,
             )
+        rb = _remote_base(base, repo)
         lines = [
-            f"You are a dispatched fresh-context worker ({role_label}); do not spawn or dispatch any subagents. Read `{role_doc}` and follow it.",
+            f"You are a dispatched fresh-context worker (Implementer); do not spawn or dispatch any subagents. Read `{role_doc}` and follow it.",
             f"- `TARGET_REPO`: `{repo}`",
-            f"- `WORKING_BRANCH`: `{branch}` (checked out; commit only there, never on `{base}`), `BASE_BRANCH`: `{base}`",
-            f"- Work: {work}",
-            f"- `PROBE_SKILL`: `{probe_skill}`",
+            f"- `WORKING_BRANCH`: `{branch}` (checked out; commit only there), `BASE`: `{rb}`",
         ]
+        if plan:
+            lines.append(f"- `PLAN_FILE`: `{plan}`")
+        lines.extend(
+            [
+                f"- Work: {work}",
+                f"- `PROBE_SKILL`: `{probe_skill}`",
+            ]
+        )
         return _append_vars_and_extra(lines, extra, opts.get("vars"))
 
     if role == "reviewer":
@@ -196,9 +203,17 @@ def build_prompt(role: str, opts: dict[str, Any]) -> str:
             f"You are a dispatched fresh-context worker (Defect Fixer); do not spawn or dispatch any subagents. Read `{role_doc}` and follow it.",
             f"- `TARGET_REPO`: `{repo}`",
             f"- `WORKING_BRANCH`: `{branch}` (checked out), `BASE`: `{rb}`",
-            f"- Findings to fix:\n{findings_block}",
-            f"- `PROBE_SKILL`: `{probe_skill}`",
         ]
+        if plan:
+            lines.append(f"- `PLAN_FILE`: `{plan}`")
+            if task_id:
+                lines.append(f"- Work: {_plan_task_label(repo, plan, task_id)}")
+        lines.extend(
+            [
+                f"- Findings to fix:\n{findings_block}",
+                f"- `PROBE_SKILL`: `{probe_skill}`",
+            ]
+        )
         return _append_vars_and_extra(lines, extra, opts.get("vars"))
 
     if role == "verifier":
@@ -250,8 +265,8 @@ def build_prompt(role: str, opts: dict[str, Any]) -> str:
         lines.append(f"- `TASK`: `{task}`")
     if plan:
         lines.append(f"- `PLAN_FILE`: `{plan}`")
-    if phase:
-        lines.append(f"- `PHASE`: `{phase}`")
+    if task_id:
+        lines.append(f"- `TASK_ID`: `{task_id}`")
     lines.append(f"- `PROBE_SKILL`: `{probe_skill}`")
     if findings:
         lines.append(f"- Findings:\n{findings}")
@@ -270,8 +285,7 @@ def cmd_prompt(args: list[str], json_mode: bool = False) -> int:
         "--branch": "branch",
         "--base": "base",
         "--plan": "plan",
-        "--phase": "phase",
-        "--phase-name": "phase_name",
+        "--task-id": "task_id",
         "--task": "task",
         "--target": "target",
         "--workdir": "workdir",

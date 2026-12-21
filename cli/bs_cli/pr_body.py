@@ -3,62 +3,35 @@
 from __future__ import annotations
 
 import os
-import re
 
+from bs_cli.plan import parse_plan_tasks
 from bs_cli.review_state import PLACEHOLDER
 from bs_cli.review import parse_items, parse_sections
 from bs_cli.util import BsError, BsParser, print_json, repo_root
 
 _PR_BODY_USAGE = """\
-Usage: bs pr body --summary-file <file> (--plan <plan> --phase <N> | --task "<task>")
+Usage: bs pr body --summary-file <file> (--plan <plan> | --task "<task>")
                   [--implementer-reply <file>] [--gate "<command: result>"]...
-Prints the Draft PR body: ## Summary (the file, verbatim), ## Completed Tasks (the phase's task lines from
-the plan, or the task), ## Quality Gates (the reply's `Full gate:` line plus each --gate), ## Implementation
+Prints the Draft PR body: ## Summary (the file, verbatim), ## Completed Tasks (the plan's task lines,
+or the standalone task), ## Quality Gates (the reply's gate line plus each --gate), ## Implementation
 Notes (the reply's ### Deviations, ### Tests Changed, and ### Gate Changes, verbatim, when any), and the
 review placeholder that `bs review set` replaces.
-Exit: 0 ok, 2 usage, missing file, or phase without task lines.
+Exit: 0 ok, 2 usage, missing file, or plan without task lines.
 On a non-zero exit, the last stderr line is "next: <action>" for the caller."""
 
-_PR_BODY_NEXT = 'fix the call (bs pr body --summary-file <file> (--plan <plan> --phase <N> | --task "<task>")), then retry'
+_PR_BODY_NEXT = 'fix the call (bs pr body --summary-file <file> (--plan <plan> | --task "<task>")), then retry'
 
 # Implementer reply sections people reviewing the PR need; sightings stay review leads only.
 NOTE_SECTIONS = ("Deviations", "Tests Changed", "Gate Changes")
 
 
-def phase_task_lines(top: str, plan: str, phase: int) -> list[str]:
-    """First line of every `- [ ] Task` / `- [x] Task` item under `### Phase <phase>` in ## Implementation Tasks."""
+def plan_task_lines(top: str, plan: str) -> list[str]:
+    """First line of every `- [ ] Task` / `- [x] Task` item under `## Implementation Tasks`."""
     rel = plan[2:] if plan.startswith("./") else plan
     path = os.path.join(top, rel)
     if not os.path.isfile(path):
         raise BsError(2, f"bs pr body: no such plan file: {plan}", _PR_BODY_NEXT)
-    fence = in_tasks = in_phase = False
-    tasks: list[str] = []
-    with open(path, "r", encoding="utf-8") as f:
-        for raw in f:
-            line = raw.rstrip("\r\n")
-            if re.match(r"^\s*(```|~~~)", line):
-                fence = not fence
-                continue
-            if fence:
-                continue
-            if line.startswith("## "):
-                in_tasks = bool(re.match(r"^## Implementation Tasks\s*$", line))
-                in_phase = False
-                continue
-            if not in_tasks:
-                continue
-            pm = re.match(r"^### Phase ([0-9]+)\b", line)
-            if pm:
-                in_phase = int(pm.group(1)) == phase
-                continue
-            if line.startswith("### "):
-                in_phase = False
-                continue
-            tm = re.match(r"^\s*- \[([ xX])\] (Task .*)$", line)
-            if in_phase and tm:
-                box = " " if tm.group(1) == " " else "x"
-                tasks.append(f"- [{box}] {tm.group(2).strip()}")
-    return tasks
+    return [f"- [{'x' if t['checked'] else ' '}] {t['line']}" for t in parse_plan_tasks(path)]
 
 
 def _read(path: str, flag: str) -> str:
@@ -69,7 +42,8 @@ def _read(path: str, flag: str) -> str:
 
 
 def _is_gate_line(line: str) -> bool:
-    return line.strip().lstrip("-* ").startswith("Full gate:")
+    s = line.strip().lstrip("-* ")
+    return s.startswith(("Full gate:", "Task gate:"))
 
 
 def _section_text(sections: dict[str, list[str]], name: str) -> str:
@@ -113,13 +87,13 @@ def render_body(
 
 def cmd_pr_body(args: list[str], json_mode: bool = False) -> int:
     parser = BsParser(_PR_BODY_USAGE, _PR_BODY_NEXT)
-    for flag in ("--summary-file", "--plan", "--phase", "--task", "--implementer-reply"):
+    for flag in ("--summary-file", "--plan", "--task", "--implementer-reply"):
         parser.add_argument(flag, default="")
     parser.add_argument("--gate", dest="gates", action="append", default=[])
     opts, _ = parser.parse(args)
 
-    plan, phase, task = opts.plan, opts.phase, opts.task
-    if not opts.summary_file or not ((plan and phase.isdigit()) or task) or (task and plan):
+    plan, task = opts.plan, opts.task
+    if not opts.summary_file or not (plan or task) or (task and plan):
         parser.error("")
 
     summary = _read(opts.summary_file, "--summary-file")
@@ -127,9 +101,9 @@ def cmd_pr_body(args: list[str], json_mode: bool = False) -> int:
         raise BsError(2, "bs pr body: --summary-file is empty", _PR_BODY_NEXT)
     if plan:
         top = repo_root(prefix="bs pr body", next_action=_PR_BODY_NEXT)
-        tasks = phase_task_lines(top, plan, int(phase))
+        tasks = plan_task_lines(top, plan)
         if not tasks:
-            raise BsError(2, f"bs pr body: no task lines under ### Phase {phase} in {plan}", _PR_BODY_NEXT)
+            raise BsError(2, f"bs pr body: no task lines under ## Implementation Tasks in {plan}", _PR_BODY_NEXT)
     else:
         tasks = [f"- [x] {task.strip()}"]
     reply = _read(opts.implementer_reply, "--implementer-reply") if opts.implementer_reply else ""

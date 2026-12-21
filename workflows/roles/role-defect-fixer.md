@@ -30,7 +30,7 @@ Your prompt gives `TARGET_REPO`, `WORKING_BRANCH`, `BASE`, `PROBE_SKILL`, and th
    - A reader that breaks is part of this fix (**Same root, same fix** (conventions-core)).
 5. **User-facing behaviour changed relative to `<BASE>`** → apply **People docs** (conventions-core).
 6. **Sighting audit**: check every suspected defect you would report against **Blocking** (conventions-core) per **Side sightings** (conventions-core) item 1 (the branch's changes, your uncommitted fix included): a blocking one is yours to probe, then fix or refute.
-7. **Gate and commit**: run the **Full gate** (a docs-only fix: the **Docs gate**) per **Gate runs** (conventions-writer) until green, then **Safe commit** (conventions-writer) `"fix(<scope>): address review feedback"`.
+7. **Gate and commit**: run the **Task gate** when `PLAN_FILE` is set, the **Docs gate** for a docs-only fix, or the **Full gate** for a standalone task, per **Gate runs** (conventions-writer) until green, then **Safe commit** (conventions-writer) `"fix(<scope>): address review feedback"`.
 
 ## Reply
 One final message with:

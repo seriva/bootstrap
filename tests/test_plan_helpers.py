@@ -32,9 +32,19 @@ TASKS_OPEN = """## Implementation Tasks
 
 TASKS_DONE = """## Implementation Tasks
 
-### Phase 1: Core
-- [x] Task 1.1: done
-- [X] Task 1.2: done"""
+- [x] Task 1: done
+- [X] Task 2: done"""
+
+TASKS_FLAT = """## Implementation Tasks
+
+- [x] Task 1: first
+- [ ] Task 2: second
+  - Files: `b`"""
+
+TASKS_NO_COLON = """## Implementation Tasks
+
+- [ ] Task 1 — build core
+- [ ] Task 2 (polish)"""
 
 
 class PlanStateTests(BsTestCase):
@@ -53,13 +63,17 @@ class PlanStateTests(BsTestCase):
         for name in ("template.md", "follow-ups.md", "roadmap.md"):
             self.write_plan(f"{plans}/{name}", "**Status:** Draft", TASKS_OPEN if name == "template.md" else "")
         self.write_plan(f"{plans}/e-plan.md", "**Status:** Draft", "No tasks yet.")
+        self.write_plan(f"{plans}/flat-plan.md", "**Status:** In Progress", TASKS_FLAT)
+        self.write_plan(f"{plans}/nocolon-plan.md", "**Status:** Draft", TASKS_NO_COLON)
         os.makedirs(os.path.join(r, "sub"))
 
-        active = "plans/a-plan.md\nplans/e-plan.md\nplans/v1.0.0/b-plan.md"
+        active = "plans/a-plan.md\nplans/e-plan.md\nplans/flat-plan.md\nplans/nocolon-plan.md\nplans/v1.0.0/b-plan.md"
         self.assertEqual(self.run_bs(r, "plan", "state", "active").out, active)
         self.assertEqual(self.run_bs(os.path.join(r, "sub"), "plan", "state", "active").out, active, "from a subdirectory")
         for cwd in (r, os.path.join(r, "sub")):
-            self.assertEqual(self.run_bs(cwd, "plan", "state", "plans/a-plan.md").out, "open 2 3/5")
+            self.assertEqual(self.run_bs(cwd, "plan", "state", "plans/a-plan.md").out, "open 2.2 3/5")
+        self.assertEqual(self.run_bs(r, "plan", "state", "plans/flat-plan.md").out, "open 2 1/2")
+        self.assertEqual(self.run_bs(r, "plan", "state", "plans/nocolon-plan.md").out, "open 1 0/2")
         for plan, want in (
             ("plans/v1.0.0/b-plan.md", "finishing 2/2"),
             ("plans/c-plan.md", "closed"),

@@ -28,7 +28,7 @@ Options:
   --base <branch>            Base branch for git/pr facts (default: PR base or origin default)
   --since <rev>              Starting commit for git commits_ahead count
   --plan <plan-file>         Plan file for plan/git facts
-  --phase <N>                Phase number for git facts
+  --task-id <id>             Task ID for plan tasks (e.g. 1 or 2.1)
   --target <target>          Diff target (branch, range, #N, or PR URL) for diff facts
 On a non-zero exit, the last stderr line is "next: <action>" for the caller."""
 
@@ -215,7 +215,7 @@ def cmd_next(args: list[str], json_mode: bool = False) -> int:
         "--base": "base",
         "--since": "since",
         "--plan": "plan",
-        "--phase": "phase",
+        "--task-id": "task_id",
         "--target": "target",
     }
     bool_flags = {

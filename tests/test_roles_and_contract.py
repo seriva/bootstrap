@@ -19,7 +19,7 @@ ROUTES = [
     (("--host", "claude", "--host-model", SONNET, "--role", "implementer", "--reachable", "claude,agy"),
      {"PROVIDER": "claude", "VIA": "delegate_task", "MODEL": SONNET, "EFFORT": "high", "ON_UNAVAILABLE": "stop", "NOTE": "none"}),
     # No --host-model: dispatch without a model (the provider's default).
-    (("--host", "claude", "--role", "phase-implementer", "--reachable", "claude"),
+    (("--host", "claude", "--role", "implementer", "--reachable", "claude"),
      {"PROVIDER": "claude", "MODEL": "none", "EFFORT": "high"}),
     (("--host", "claude", "--host-model", SONNET, "--role", "fixer", "--reachable", "claude"),
      {"PROVIDER": "claude", "MODEL": SONNET, "EFFORT": "high", "ON_UNAVAILABLE": "stop"}),
@@ -58,6 +58,7 @@ REFUSALS = [
     (("--host", "claude", "--role", "reviewer", "--reviewer", "agy", "--reachable", "claude"), 3, "unavailable via delegate_task"),
     (("--host", "pi", "--role", "reviewer", "--reviewer", "pi", "--reachable", "claude"), 3, "unavailable via delegate_task"),
     (("--host", "claude", "--role", "implementer", "--implementer", "gpt:x", "--reachable", "claude"), 2, "fix --implementer"),
+    (("--host", "claude", "--role", "phase-implementer", "--reachable", "claude"), 2, "fix the call"),
     (("--host", "bogus", "--role", "fixer"), 2, "fix the call"),
 ]
 
@@ -102,7 +103,7 @@ SETTING_ROUTES = [
      {"PROVIDER": "pi", "MODEL": QWEN}),
     # A route's @<effort> sets the role's effort, else the role's default; the fixer borrows the implementer's
     # provider and model but never its effort; a non-effort tail after "@" stays part of the model.
-    (f'BS_IMPLEMENTER="pi:{QWEN}@High"\n', ("--host", "pi", "--role", "phase-implementer", "--reachable", "pi"),
+    (f'BS_IMPLEMENTER="pi:{QWEN}@High"\n', ("--host", "pi", "--role", "implementer", "--reachable", "pi"),
      {"MODEL": QWEN, "EFFORT": "high"}),
     (f'BS_IMPLEMENTER="pi:{QWEN}@low"\n', ("--host", "pi", "--role", "fixer", "--reachable", "pi"),
      {"MODEL": QWEN, "EFFORT": "high"}),

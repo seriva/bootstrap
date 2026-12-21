@@ -430,10 +430,27 @@ class VerifyCommitsTests(BsTestCase):
             (full, ("--unconfirmed",), "unconfirmed"),
             ("Full gate: exit 0 @ 0000000 (10s)", (), "sha-mismatch"),
             (f"Docs gate: exit 0 @ {c1} (5s)", (), "docs-gate-not-fixer"),
+            (f"Task gate: exit 0 @ {c1} (5s)", (), "task-gate-needs-plan"),
+            ("Task gate: exit 0 @ 0000000 (5s)", ("--plan", "plans/demo-plan.md"), "sha-mismatch"),
         ):
             res = self.verify(r, "--role", "implementer", "--gate-line", gate_line, *extra)
             self.assertCode(res, 0)
             self.assertEqual((res.field("GATE"), res.field("REASON")), ("full-gate", reason), gate_line)
+
+        res = self.verify(r, "--role", "implementer", "--plan", "plans/demo-plan.md", "--gate-line", f"Task gate: exit 0 @ {c1} (5s)")
+        self.assertEqual(
+            (res.code, res.field("GATE"), res.field("REASON")),
+            (0, "lint-and-tests", "task-gate-verified"),
+        )
+        # mark-reviewed / mark-blocked persist review state and check branch/clean tree.
+        mb = self.run_bs(r, "verify", "mark-blocked", "--branch", "feat/test-verify")
+        self.assertEqual((mb.code, mb.field("BLOCKED")), (0, "BLOCKED_BY_DEFECTS"))
+        self.assertCode(self.run_bs(r, "verify", "mark-blocked", "--branch", "feat/other"), 4)
+        self.write(os.path.join(r, "dirty.txt"), "dirty\n")
+        self.assertCode(self.run_bs(r, "verify", "mark-reviewed", "--branch", "feat/test-verify"), 5)
+        os.remove(os.path.join(r, "dirty.txt"))
+        mr = self.run_bs(r, "verify", "mark-reviewed", "--branch", "feat/test-verify")
+        self.assertEqual((mr.code, mr.field("REVIEWED")), (0, "true"))
 
         # Fixer commit touching only CHANGELOG.md and docs/.
         pre_fix = self.head(r)

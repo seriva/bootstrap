@@ -8,11 +8,12 @@ Judgement and orchestration rules for the `local-loop` workflow (`workflows/flow
 - One automatic Fix Turn maximum, then the verdict stands locally.
 - Pass leads, not conclusions: forward sightings as code and command, never your own verdict.
 - Never skip or mask a gate; verify commits/gates (`{cli} verify commits`) before review.
+- On `done`, commit any follow-ups first, then run `{cli} verify mark-reviewed --branch "{branch}"`; on `BLOCKED_BY_DEFECTS`, run `{cli} verify mark-blocked --branch "{branch}"`.
 - Local-only workflow: never run `git push`, `gh`, or open a PR.
 
 ## implement
 
-- Ensure `{branch}` exists from `{base_ref}`, record PRE_WORK_SHA, run `prompt`, and dispatch via delegate_task.
+- Ensure `{branch}` is checked out (from `{base_ref}` for a new branch), record PRE_WORK_SHA, run `prompt`, and dispatch via delegate_task.
 - Run Verify (`{cli} verify commits`) after the worker replies before reviewing.
 
 ## pass1-review
