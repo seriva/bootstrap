@@ -1,6 +1,6 @@
-# Local Loop Workflow Rules
+# Local Workflow Rules
 
-Judgement and orchestration rules for the `local-loop` workflow (`workflows/flows/local-loop/workflow.json`), emitted as `RULE` lines by `bs next`.
+Judgement and orchestration rules for the `local` workflow (`workflows/flows/local/workflow.json`), emitted as `RULE` lines by `bs next`.
 
 ## workflow
 

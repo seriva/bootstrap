@@ -9,7 +9,7 @@ Invoking `/bs-task` executes a single task inline via TDD in any tool, either:
 - ad-hoc on the current branch (no plan, clean tree, push, or PR required), or
 - for one plan task (`Task <id>` from `$PLAN_FILE`).
 
-`/bs-run loop` and `/bs-run exec` do not use this skill: their implementers follow `{{BS_ROLE_IMPLEMENTER}}`, which shares **Implementation** (conventions-writer).
+`/bs-run pr`, `/bs-run local`, and `/bs-run exec` do not use this skill: their implementers follow `{{BS_ROLE_IMPLEMENTER}}`, which shares **Implementation** (conventions-writer).
 
 Core conventions live in `{{BS_CONVENTIONS_CORE}}`; writer rules live in `{{BS_CONVENTIONS_WRITER}}`.
 

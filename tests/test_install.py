@@ -219,9 +219,9 @@ class InstallTests(BsTestCase):
         self.assertEqual(bad, [])
 
     def test_cross_file_contracts(self) -> None:
-        loop = self.read(os.path.join(WORKFLOWS, "flows", "loop", "workflow.json"))
+        pr_flow = self.read(os.path.join(WORKFLOWS, "flows", "pr", "workflow.json"))
         for gate in ("PASSED", "BLOCKED_BY_DEFECTS", "BLOCKED_BY_CI"):
-            self.assertIn(gate, loop, "loop workflow and review_state.py agree on gate names")
+            self.assertIn(gate, pr_flow, "pr workflow and review_state.py agree on gate names")
         self.assertIn(review_state.FIX_SUBJECT_SUFFIX, self.read(os.path.join(WORKFLOWS, "roles", "role-defect-fixer.md")), "fixer writes the subject review_state.py reads")
         # bs-run drives any workflow, so it must not name a built-in workflow's roles or flags.
         bs_run = self.read(os.path.join(WORKFLOWS, "skills", "bs-run", "SKILL.md"))

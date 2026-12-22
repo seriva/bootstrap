@@ -4,7 +4,7 @@ A workflow runner, project starter kit, and Docker setup for coding agents (Clau
 
 What is included:
 - **Workflow engine (`bs` CLI + JSON schemas + Markdown rules)**: Evaluates live git, plan, and PR state against declarative state machines so workflows stay resumable, inspectable, and customizable per repo.
-- **Built-in workflows (`./install.sh`)**: `/bs-plan` and `/bs-run` (`exec`, `loop`, `local-loop`) for planned or automated work, plus `/bs-probe`, `/bs-task`, and `/bs-review` for quick local changes.
+- **Built-in workflows (`./install.sh`)**: `/bs-plan` and `/bs-run` (`exec`, `pr`, `local`) for planned or automated work, plus `/bs-probe`, `/bs-task`, and `/bs-review` for quick local changes.
 - **Project scaffold and rule sync (`bs init`, `bs sync`)**: Sets up `AGENTS.md`, pre-commit hooks (`lefthook`), CI, and `plans/`, and keeps shared rules synced across sibling repos.
 - **Docker server (`docker/`)**: Container running **T3 Code**, web VS Code (`code-server`), and worker CLIs pre-configured.
 
@@ -80,10 +80,10 @@ flowchart LR
 You do not normally run `bs` by hand, since skills call it for you. These commands are useful for checking status or debugging custom workflows (run `bs --help` for the full helper list):
 
 ```bash
-bs next --workflow loop                 # Where bootstrap thinks this branch is right now
+bs next --workflow pr                   # Where bootstrap thinks this branch is right now
 bs plan state active                    # Active plans (Draft or In Progress)
 bs plan state plans/auth-plan.md        # A plan's next unchecked task
-bs schema --workflow loop --format mermaid
+bs schema --workflow pr --format mermaid
 bs schema --validate                    # Validate built-in and .bootstrap/flows/ files
 ```
 
@@ -100,7 +100,7 @@ flowchart TD
 
     subgraph Auto["2. Execution"]
         Plan --> EP["/bs-run exec<br/>Runs task by task on feat/&lt;slug&gt;"]
-        EP --> DL["/bs-run local-loop<br/>Fresh worker -> Task gate -> 2-pass review"]
+        EP --> DL["/bs-run local<br/>Fresh worker -> Task gate -> 2-pass review"]
         DL -->|"Task reviewed"| EP
     end
 
@@ -115,8 +115,8 @@ flowchart TD
 | :--- | :--- | :--- |
 | `/bs-plan` | Multi-file features, bug clusters, and refactors (`review` audits a draft; `follow-ups` schedules logged bugs) | Verified plan in `plans/` |
 | `/bs-run exec` | Running an entire plan task-by-task on `feat/<plan-slug>` | Fresh worker + local review per task, then one Full-gated PR |
-| `/bs-run loop` | Taking a standalone task from failing test to ready PR | Tested, 2-pass reviewed, CI-checked PR |
-| `/bs-run local-loop` | Same fresh-context TDD + 2-pass review flow locally without `git push`, `gh`, or a PR | Tested, reviewed local branch |
+| `/bs-run pr` | Taking a standalone task from failing test to ready PR | Tested, 2-pass reviewed, CI-checked PR |
+| `/bs-run local` | Same fresh-context TDD + 2-pass review flow locally without `git push`, `gh`, or a PR | Tested, reviewed local branch |
 | `/bs-run <name>` | Running your own global or per-repo workflow schema | Executes custom workflows end to end |
 | `/bs-task` | Single-task TDD edit on your current branch (works with uncommitted edits; no PR) | Verified local changes |
 | `/bs-review` | Code review of uncommitted changes, a branch range, or a PR | `Blocking`, `Follow-up`, and `Nit` report |
@@ -135,7 +135,7 @@ Probes the repo before drafting architecture notes, scope boundaries, and a flat
 ```
 
 ### 2. Run plans with `/bs-run exec`
-Creates or checks out `feat/<plan-slug>`, runs each unchecked task in its own fresh `/bs-run local-loop` (fresh implementer + fresh 2-pass review scoped strictly to that task's diff), then merges updates from `main`, runs the Full gate once, marks the plan complete, pushes, opens the final PR, and waits for CI:
+Creates or checks out `feat/<plan-slug>`, runs each unchecked task in its own fresh `/bs-run local` (fresh implementer + fresh 2-pass review scoped strictly to that task's diff), then merges updates from `main`, runs the Full gate once, marks the plan complete, pushes, opens the final PR, and waits for CI:
 
 ```text
 /bs-run exec plans/v1.8.0/auth-plan.md
@@ -144,17 +144,17 @@ The final PR into `main` is always left for you to review and merge; the run end
 
 If your working tree is dirty, `/bs-run exec` stops and lists the files instead of touching them. It halts immediately if any task ends blocked by unresolved bugs or an unreachable reviewer, or if the final gate or CI fails. Re-running `/bs-run exec` never skips an unreviewed commit: it resumes review on an interrupted task, stays blocked until a fix is committed, and advances to the next unchecked task only after review passes.
 
-### 3. Deliver a standalone task with `/bs-run loop` or `/bs-run local-loop`
+### 3. Deliver a standalone task with `/bs-run pr` or `/bs-run local`
 Runs inside **T3 Code** using separate fresh-context workers so the reviewer never shares the implementer's context:
 
 1. Creates a `<type>/<task-slug>` branch if you start on `main`, runs a fresh implementer with TDD, and verifies commits and gates.
 2. Runs an independent Pass 1 review backed by runnable probes, which sorts every finding three ways. **Blocking**: the diff caused it, it is part of what the task set out to do, or it is a release problem (wrong docs, an undocumented breaking change, lost test coverage, a weakened check). **Follow-up**: a real bug that fails the same way without this change. **Nit**: style and wording. Blocking findings get one automatic fix turn and a fresh Pass 2 check; anything still blocking stops and leaves the PR in Draft.
 3. Logs follow-ups in `plans/follow-ups.md` with repros instead of expanding the diff, and keeps nits in the PR description. It asks you once before accepting anything the plan prescribed or any weakened check instead of fixing it.
-4. `loop` pushes, opens a Draft PR, writes the review report, and waits for GitHub CI before marking it ready. `local-loop` skips `git push` and `gh` and finishes on your local branch.
+4. `pr` pushes, opens a Draft PR, writes the review report, and waits for GitHub CI before marking it ready. `local` skips `git push` and `gh` and finishes on your local branch.
 
 ```text
-/bs-run loop Fix race condition in session cleanup
-/bs-run local-loop Fix race condition in session cleanup
+/bs-run pr Fix race condition in session cleanup
+/bs-run local Fix race condition in session cleanup
 ```
 
 ### 4. Quick local work (`/bs-probe`, `/bs-task`, `/bs-review`)
@@ -188,7 +188,7 @@ BS_IMPLEMENTER="pi:strata/qwen4-iq3@high"
 A role you leave unset runs on your current tool with its current model. A route without a model uses that provider's own default. To change a route for one run, pass the same form as a flag:
 
 ```text
-/bs-run loop --reviewer agy:gemini-4-hydrogen Fix race condition in session cleanup
+/bs-run pr --reviewer agy:gemini-4-hydrogen Fix race condition in session cleanup
 /bs-review --reviewer claude:claude-sonnet-5-5
 ```
 
@@ -198,7 +198,7 @@ To check what each role will run, at what effort, and where that came from:
 bs models --host pi                       # add --reachable claude,pi to match a run
 ```
 
-It warns about settings `bs` no longer reads, Pi models missing from `~/.pi/agent/models.json`, and a reviewer that runs the same route as the implementer or fixer it reviews. Orchestrated runs (`/bs-run exec`, `/bs-run loop`, `/bs-run local-loop`, and T3 Code `/bs-review`) require **T3 Code (`delegate_task`)**. Outside T3 Code, use `/bs-plan`, `/bs-task`, standalone `/bs-review`, and `/bs-probe`.
+It warns about settings `bs` no longer reads, Pi models missing from `~/.pi/agent/models.json`, and a reviewer that runs the same route as the implementer or fixer it reviews. Orchestrated runs (`/bs-run exec`, `/bs-run pr`, `/bs-run local`, and T3 Code `/bs-review`) require **T3 Code (`delegate_task`)**. Outside T3 Code, use `/bs-plan`, `/bs-task`, standalone `/bs-review`, and `/bs-probe`.
 
 A provider or model you asked for never swaps silently: if it is unavailable, the run stops and tells you. A reviewer from your `models.env` that is unreachable pauses the run for review instead.
 

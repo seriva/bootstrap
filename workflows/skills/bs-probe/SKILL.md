@@ -7,7 +7,7 @@ description: "Read-only root-cause investigation using throwaway probes and sibl
 
 Invoking `/bs-probe` authorizes inspecting `$TARGET_REPO` and running non-destructive probes in `.probes/`, without modifying tracked files or committing.
 - Core conventions live in `{{BS_CONVENTIONS_CORE}}`.
-- Used standalone in any tool, or as the probing building block inside `/bs-plan`, `/bs-task`, `/bs-review`, and `/bs-run loop`.
+- Used standalone in any tool, or as the probing building block inside `/bs-plan`, `/bs-task`, `/bs-review`, and `/bs-run`.
 
 ## Workflow
 

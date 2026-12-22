@@ -22,6 +22,7 @@ VALID_ACTIONS = {"evaluate", "dispatch", "run_command", "run_workflow", "run_inl
 VALID_WHEN_OPS = {"in", "startswith", "gt", "gte", "lt", "lte", "eq", "ne", "present"}
 VALID_FACT_PROVIDERS = {"none", "git", "pr", "plan", "diff"}
 VALID_VERIFY_MODES = {"", "writer", "readonly"}
+RENAMED_WORKFLOWS: dict[str, str] = {"loop": "pr", "local-loop": "local"}
 # Output keys `bs next` writes itself (step metadata and role routing); a workflow that emitted
 # one would be silently overwritten, so emit/emit_optional/uppercase `set` keys must avoid them.
 RESERVED_OUTPUT_KEYS = {
@@ -474,6 +475,13 @@ def load_workflow(
             return load_workflow_file(repo_override)
     workflows = load_workflows(flows_dir=flows_dir)
     if name not in workflows:
+        renamed = RENAMED_WORKFLOWS.get(name)
+        if renamed:
+            raise BsError(
+                2,
+                f"bs schema: unknown workflow: {name} (renamed to '{renamed}')",
+                f"use --workflow {renamed} instead of {name}, then retry",
+            )
         raise BsError(2, f"bs schema: unknown workflow: {name}", _SCHEMA_NEXT_USAGE)
     return workflows[name]
 
@@ -703,6 +711,13 @@ def cmd_schema(args: list[str], json_mode: bool = False) -> int:
         workflows = load_workflows(repo_dir=repo_dir)
         if wf_filter:
             if wf_filter not in workflows:
+                renamed = RENAMED_WORKFLOWS.get(wf_filter)
+                if renamed:
+                    raise BsError(
+                        2,
+                        f"bs schema: unknown workflow: {wf_filter} (renamed to '{renamed}')",
+                        f"use --workflow {renamed} instead of {wf_filter}, then retry",
+                    )
                 raise BsError(2, f"bs schema: unknown workflow: {wf_filter}", _SCHEMA_NEXT_USAGE)
             selected = [workflows[wf_filter]]
         else:

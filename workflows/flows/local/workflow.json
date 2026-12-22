@@ -1,7 +1,7 @@
 {
   "$schema": "../workflow.schema.json",
   "schema_version": 1,
-  "name": "local-loop",
+  "name": "local",
   "facts": ["git"],
   "start_state": "preflight",
   "rules_ref": "rules.md#workflow",
@@ -95,13 +95,13 @@
         "CURRENT_BRANCH": "{branch}"
       },
       "next_cmd": "\"{cli}\" branch create <type>/<task-slug> --base \"{base}\" --local",
-      "next": "currently on base branch `{branch}`: choose a `<type>/<task-slug>` branch name (e.g. `feat/<slug>` or `fix/<slug>`), run `{next_cmd}`, then re-run `bs next --workflow local-loop --branch <type>/<task-slug> --base \"{base}\"`",
+      "next": "currently on base branch `{branch}`: choose a `<type>/<task-slug>` branch name (e.g. `feat/<slug>` or `fix/<slug>`), run `{next_cmd}`, then re-run `bs next --workflow local --branch <type>/<task-slug> --base \"{base}\"`",
       "transitions": [
         { "trigger": "branch_created", "target": "implement" }
       ]
     },
     "dirty_tree": {
-      "description": "Working tree or .probes/ is dirty before local loop starts.",
+      "description": "Working tree or .probes/ is dirty before the local workflow starts.",
       "action": "stop",
       "terminal": true,
       "next": "stop and list uncommitted paths (or leftover .probes/) for the user to clean or commit; never stash, discard, or commit them"

@@ -117,11 +117,11 @@
         },
         {
           "trigger": "resume_unreviewed_task",
-          "target": "run_task_loop",
+          "target": "run_task",
           "when": { "unreviewed": true },
           "set": {
             "RESUME": "true",
-            "task_next": "unreviewed commits exist on `{plan_branch}` since `{task_since_short}` (`{task_line}`): never skip review; resume `/bs-run local-loop` via NEXT_CMD"
+            "task_next": "unreviewed commits exist on `{plan_branch}` since `{task_since_short}` (`{task_line}`): never skip review; resume `/bs-run local` via NEXT_CMD"
           }
         },
         {
@@ -131,20 +131,20 @@
         },
         {
           "trigger": "task_ready_to_run",
-          "target": "run_task_loop",
+          "target": "run_task",
           "when": { "plan_state": "open" },
           "set": {
             "RESUME": "false",
-            "task_next": "run `/bs-run local-loop` for `{task_line}` on `{plan_branch}` (since `{task_since_short}`){drift_note}"
+            "task_next": "run `/bs-run local` for `{task_line}` on `{plan_branch}` (since `{task_since_short}`){drift_note}"
           }
         }
       ]
     },
-    "run_task_loop": {
-      "description": "Execute `/bs-run local-loop` for the next unchecked task (or resume an unreviewed task) on the plan branch.",
+    "run_task": {
+      "description": "Execute `/bs-run local` for the next unchecked task (or resume an unreviewed task) on the plan branch.",
       "action": "run_workflow",
-      "rules_ref": "rules.md#run-task-loop",
-      "next_cmd": "\"{cli}\" next --workflow local-loop --branch \"{plan_branch}\" --base \"{base_or_main}\" --plan \"{plan_file}\"{task_id_flag} --since \"{task_since}\"",
+      "rules_ref": "rules.md#run-task",
+      "next_cmd": "\"{cli}\" next --workflow local --branch \"{plan_branch}\" --base \"{base_or_main}\" --plan \"{plan_file}\"{task_id_flag} --since \"{task_since}\"",
       "next": "{task_next}",
       "transitions": [
         { "trigger": "task_finished", "target": "check_plan_state" }

@@ -1,7 +1,7 @@
 {
   "$schema": "../workflow.schema.json",
   "schema_version": 1,
-  "name": "loop",
+  "name": "pr",
   "facts": ["git", "pr"],
   "start_state": "preflight",
   "rules_ref": "rules.md#workflow",
@@ -124,7 +124,7 @@
         "CURRENT_BRANCH": "{branch}"
       },
       "next_cmd": "\"{cli}\" branch create <type>/<task-slug> --base \"{base}\"",
-      "next": "currently on base branch `{branch}`: choose a `<type>/<task-slug>` branch name (e.g. `feat/<slug>` or `fix/<slug>`), run `{next_cmd}`, then re-run `bs next --workflow loop --branch <type>/<task-slug> --base \"{base}\"`",
+      "next": "currently on base branch `{branch}`: choose a `<type>/<task-slug>` branch name (e.g. `feat/<slug>` or `fix/<slug>`), run `{next_cmd}`, then re-run `bs next --workflow pr --branch <type>/<task-slug> --base \"{base}\"`",
       "transitions": [
         { "trigger": "branch_created", "target": "implement" }
       ]

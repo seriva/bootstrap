@@ -4,7 +4,7 @@ Shared conventions referenced by all `bs-*` skills and role briefs. Writer rules
 
 ## Terms
 Every `bs-*` doc and role brief uses these words and placeholders in exactly this sense.
-- **Notation**: `$VAR` is a value from your prompt or an earlier step (`$TARGET_REPO`, `$WORKING_BRANCH`, `$BASE`, `$PLAN_FILE`; prompts name them without `$`). `<…>` is a value you fill in; `<BASE>` is the ref or commit diffed against (`origin/$BASE_BRANCH` in `loop`, the given `BASE` ref/SHA in `local-loop`).
+- **Notation**: `$VAR` is a value from your prompt or an earlier step (`$TARGET_REPO`, `$WORKING_BRANCH`, `$BASE`, `$PLAN_FILE`; prompts name them without `$`). `<…>` is a value you fill in; `<BASE>` is the ref or commit diffed against (`origin/$BASE_BRANCH` in `pr`, the given `BASE` ref/SHA in `local`).
 - **Writer diff**: what a writer's own changes are: `git diff "$(git merge-base "<BASE>" HEAD)"`, which includes uncommitted edits; standalone `/bs-task` uses `git diff HEAD` plus its task commits. Reviewers judge the diff under review.
 - **Behavioural**: wrong output, crash, broken build, valid input rejected, or invalid input accepted.
 - **Blocking**: a reproduced problem this diff must not ship with. Any one of:

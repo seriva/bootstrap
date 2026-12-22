@@ -9,7 +9,7 @@ Orchestrated workflows (`/bs-run`, `/bs-review` with `delegate_task`) run every 
 ### Providers, Models & Routing
 Providers: `claude`, `agy`, `codex`, `pi`, or `host` (= `HOST_PROVIDER`).
 - **`HOST_PROVIDER`**: the provider of the orchestrating T3 Code thread (`agy`, `claude`, `codex`, `pi`, else `host`). Unsure → ask.
-- **Orchestrator reachability**: call `orchestrator_capabilities` once per run and pass all available providers as `--reachable <csv>` (including `HOST_PROVIDER` when listed). No `delegate_task` → omit `--reachable` (`role resolve` / `next` reports `PENDING_REVIEW` for orchestrated reviews, stops `/bs-run loop`/`/bs-run exec`; standalone `/bs-review` runs inline).
+- **Orchestrator reachability**: call `orchestrator_capabilities` once per run and pass all available providers as `--reachable <csv>` (including `HOST_PROVIDER` when listed). No `delegate_task` → omit `--reachable` (`role resolve` / `next` reports `PENDING_REVIEW` for orchestrated reviews, stops `/bs-run pr`/`/bs-run local`/`/bs-run exec`; standalone `/bs-review` runs inline).
 - **Resolve every role separately via `"{{BS_CLI}}" next` (or `"{{BS_CLI}}" role resolve --host "$HOST_PROVIDER" ...`)** — never reuse one role's output for another or evaluate routing rules by hand:
   - **Forward role flags (`--implementer`, `--reviewer`, `--fixer`, each `<provider>[:<model>][@<effort>]`) ONLY if the user passed them.** Never pick a provider or model yourself: the user's models.env sets the rest, and a fresh `delegate_task` child thread on `HOST_PROVIDER` already satisfies `NO SELF-REVIEW`.
   - Prints `PROVIDER`, `VIA`, `MODEL`, `EFFORT`, `ON_UNAVAILABLE`, `NOTE`. `NOTE` is not `none` → say it in chat.

@@ -37,7 +37,7 @@ How a task is implemented (`/bs-task`, `Implementer`, `Defect Fixer`):
    - **Gate changes**: a **Gate change** (conventions-core) is never a silent way to green.
      - First look for a code change that passes the gate as it is.
      - None → make the narrowest change, and list it under `### Gate Changes` in your reply: the file, what it stops checking, the failing output that forced it, and why no code change avoids it.
-     - The user decides whether it stays (per `/bs-run loop` review rules).
+     - The user decides whether it stays (per `/bs-run pr` and `/bs-run local` review rules).
 3. **Report**: implementers and `Defect Fixer` end their reply with:
    - Standalone task or fix: `Full gate: exit <N> @ <short-sha> (<S>s)`
    - Plan task or its fix (`PLAN_FILE` set): `Task gate: exit <N> @ <short-sha> (<S>s)`
@@ -49,7 +49,7 @@ How a task is implemented (`/bs-task`, `Implementer`, `Defect Fixer`):
    - Docs-only edits between the gate and the commit are fine when the commit hook passes.
 
 ## Safe commit
-- **`PRE_DIRTY`**: paths that were dirty when a standalone `/bs-task` started (its Step 1). Empty for `/bs-run loop` and `/bs-run exec`.
+- **`PRE_DIRTY`**: paths that were dirty when a standalone `/bs-task` started (its Step 1). Empty for `/bs-run pr`, `/bs-run local`, and `/bs-run exec`.
   - Never stage, unstage, restore, or delete them.
   - Leave the user's staged changes alone.
 - **`<suite>`**: the `lefthook.yml` suite command (scaffold: `test`).

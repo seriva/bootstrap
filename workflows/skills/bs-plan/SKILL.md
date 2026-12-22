@@ -39,7 +39,7 @@ Invoking `/bs-plan` authorizes inspecting code, running non-destructive probes a
    - Versioned: `$TARGET_REPO/plans/vX.Y.Z/<plan-slug>-plan.md`.
    - Continuous: `$TARGET_REPO/plans/<plan-slug>-plan.md`.
 2. **Implementation Tasks (The Task Contract)**:
-   - **1 Task = 1 `/bs-run local-loop` Run**: 1 fresh implementer worker, 1 atomic commit, and 1 focused 2-pass local review on `feat/<plan-slug>`. All tasks land together in 1 final PR with 1 Full gate and CI run at plan end.
+   - **1 Task = 1 `/bs-run local` Run**: 1 fresh implementer worker, 1 atomic commit, and 1 focused 2-pass local review on `feat/<plan-slug>`. All tasks land together in 1 final PR with 1 Full gate and CI run at plan end.
    - **Flat task list**: write `- [ ] Task 1: ...`, `- [ ] Task 2: ...` in execution order under `## Implementation Tasks` (optional `### <Group>` headings are purely cosmetic for readability).
    - **Scope & size**:
      - **Plan size**: target 5–12 tasks per plan (hard max 15); split larger efforts into sequential plans linked via `**Related:**` and `plans/roadmap.md` so each final PR stays reviewable and Full-gate feedback stays tight.

@@ -1,6 +1,6 @@
-# Loop Workflow Rules
+# PR Workflow Rules
 
-Judgement and orchestration rules for the `loop` workflow (`workflows/flows/loop/workflow.json`), emitted as `RULE` lines by `bs next`.
+Judgement and orchestration rules for the `pr` workflow (`workflows/flows/pr/workflow.json`), emitted as `RULE` lines by `bs next`.
 
 ## workflow
 
@@ -9,7 +9,7 @@ Judgement and orchestration rules for the `loop` workflow (`workflows/flows/loop
 - Pass leads, not conclusions: forward sightings as code and command, never your own verdict.
 - Never skip or mask a gate; never push an implementer's commits before Verify (`{cli} verify commits`).
 - Review always branches from and diffs against `origin/{base}`.
-- Non-trivial standalone task with empty `{cli} plan state active` -> run /bs-plan and stop instead of starting a loop.
+- Non-trivial standalone task with empty `{cli} plan state active` -> run /bs-plan and stop instead of starting a PR flow.
 
 ## implement
 

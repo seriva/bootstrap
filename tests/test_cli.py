@@ -31,12 +31,12 @@ class SchemaTests(unittest.TestCase):
     def test_cli_schema_validate_and_exports(self) -> None:
         res = subprocess.run([BS_BIN, "schema", "--validate"], text=True, capture_output=True)
         self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertIn("VALID workflows=exec,local-loop,loop,review", res.stdout)
+        self.assertIn("VALID workflows=exec,local,pr,review", res.stdout)
 
-        jres = subprocess.run([BS_BIN, "schema", "--workflow", "loop", "--format", "json"], text=True, capture_output=True)
+        jres = subprocess.run([BS_BIN, "schema", "--workflow", "pr", "--format", "json"], text=True, capture_output=True)
         self.assertEqual(jres.returncode, 0, jres.stderr)
         data = json.loads(jres.stdout)
-        self.assertEqual(data["name"], "loop")
+        self.assertEqual(data["name"], "pr")
         self.assertEqual(data["start_state"], "preflight")
         self.assertIn("pass1_review", data["states"])
         self.assertNotIn("source_dir", data)
@@ -154,17 +154,17 @@ class SchemaTests(unittest.TestCase):
             self.assertEqual(bad_rules_res.returncode, 4)
             self.assertIn(".rules must be a list of non-empty strings", bad_rules_res.stderr)
 
-            # Custom modified loop schema proves `bs next` executes JSON transitions directly
-            custom_path = os.path.join(td, "custom-loop.json")
-            with open(os.path.join(REPO_DIR, "workflows", "flows", "loop", "workflow.json"), "r", encoding="utf-8") as f:
-                loop_data = json.load(f)
-            loop_data["states"]["custom_gate"] = {
+            # Custom modified pr schema proves `bs next` executes JSON transitions directly
+            custom_path = os.path.join(td, "custom-pr.json")
+            with open(os.path.join(REPO_DIR, "workflows", "flows", "pr", "workflow.json"), "r", encoding="utf-8") as f:
+                pr_data = json.load(f)
+            pr_data["states"]["custom_gate"] = {
                 "description": "Custom schema state",
                 "action": "stop",
                 "terminal": True,
                 "next": "custom schema took over for {branch}",
             }
-            loop_data["states"]["preflight"]["transitions"].insert(
+            pr_data["states"]["preflight"]["transitions"].insert(
                 0,
                 {
                     "trigger": "custom_override",
@@ -173,7 +173,7 @@ class SchemaTests(unittest.TestCase):
                 },
             )
             with open(custom_path, "w", encoding="utf-8") as f:
-                json.dump(loop_data, f)
+                json.dump(pr_data, f)
 
             bin_dir = os.path.join(td, "bin")
             write_fake_gh(bin_dir, os.path.join(td, "fake-gh"))
@@ -211,7 +211,7 @@ class SchemaTests(unittest.TestCase):
             # Missing rules_ref file or section fails validation cleanly (exit 4)
             for label, wf_name, ref in (
                 ("missing-file", "missing-file", "does-not-exist.md#sec"),
-                ("missing-sec", "loop", "rules.md#no-such-section"),
+                ("missing-sec", "pr", "rules.md#no-such-section"),
             ):
                 bad_ref_path = os.path.join(td, f"bad-{label}.json")
                 with open(bad_ref_path, "w", encoding="utf-8") as f:
@@ -322,16 +322,23 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         subprocess.run(["git", "push", "-q", "-u", "origin", "main"], cwd=target, check=True, env=self.env)
         return bare
 
-    def test_loop_next_guardrails_and_transitions(self) -> None:
-        # Starting loop directly on base branch (main) must create a feature/fix branch first
-        r_base = self._bs("--json", "next", "--workflow", "loop", "--base", "main")
+    def test_pr_next_guardrails_and_transitions(self) -> None:
+        # Starting pr directly on base branch (main) must create a feature/fix branch first
+        r_base = self._bs("--json", "next", "--workflow", "pr", "--base", "main")
         self.assertEqual(r_base.returncode, 0, r_base.stderr)
         self.assertEqual(json.loads(r_base.stdout)["STATE"], "create_branch")
+
+        # Retired names point callers to the new names.
+        for old, new in (("loop", "pr"), ("local-loop", "local")):
+            r_old = self._bs("next", "--workflow", old)
+            self.assertEqual(r_old.returncode, 2)
+            self.assertIn(f"renamed to '{new}'", r_old.stderr)
+            self.assertIn(f"use --workflow {new}", r_old.stderr)
 
         self._git("checkout", "-q", "-b", "feat/demo")
 
         # 0 commits ahead -> implement
-        r = self._bs("--json", "next", "--workflow", "loop", "--base", "main", "--host", "claude", "--reachable", "claude,agy")
+        r = self._bs("--json", "next", "--workflow", "pr", "--base", "main", "--host", "claude", "--reachable", "claude,agy")
         self.assertEqual(r.returncode, 0, r.stderr)
         d = json.loads(r.stdout)
         self.assertEqual(d["STATE"], "implement")
@@ -341,14 +348,14 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.assertEqual(d["PROVIDER"], "claude")
         self.assertTrue(any("origin/main" in rule for rule in d["RULES"]))
         self.assertTrue(any("feat/demo" in rule for rule in d["RULES"]))
-        r_txt = self._bs("next", "--workflow", "loop", "--base", "main")
+        r_txt = self._bs("next", "--workflow", "pr", "--base", "main")
         self.assertEqual(r_txt.returncode, 0, r_txt.stderr)
         self.assertIn("RULE Ensure `feat/demo` exists from `origin/main`", r_txt.stdout)
 
         # Uncommitted edit with 0 commits -> dirty_tree
         with open(os.path.join(self.repo, "dirty.txt"), "w", encoding="utf-8") as f:
             f.write("x\n")
-        r = self._bs("--json", "next", "--workflow", "loop", "--base", "main")
+        r = self._bs("--json", "next", "--workflow", "pr", "--base", "main")
         self.assertEqual(json.loads(r.stdout)["STATE"], "dirty_tree")
         os.unlink(os.path.join(self.repo, "dirty.txt"))
 
@@ -362,24 +369,24 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         # Dirty after commit -> interrupted_worker
         with open(os.path.join(self.repo, "wip.txt"), "w", encoding="utf-8") as f:
             f.write("wip\n")
-        r = self._bs("--json", "next", "--workflow", "loop", "--base", "main")
+        r = self._bs("--json", "next", "--workflow", "pr", "--base", "main")
         self.assertEqual(json.loads(r.stdout)["STATE"], "interrupted_worker")
         os.unlink(os.path.join(self.repo, "wip.txt"))
 
-        r = self._bs("--json", "next", "--workflow", "loop", "--base", "main")
+        r = self._bs("--json", "next", "--workflow", "pr", "--base", "main")
         self.assertEqual(json.loads(r.stdout)["STATE"], "verify_commits")
 
         # Bad gate line forces full-gate -> still verify_commits until mark-gated
         v = self._bs("verify", "commits", "--branch", "feat/demo", "--base", "main", "--role", "implementer", "--gate-line", "incomplete")
         self.assertEqual(v.returncode, 0, v.stderr)
         self.assertIn("GATE=full-gate", v.stdout)
-        r = self._bs("--json", "next", "--workflow", "loop", "--base", "main")
+        r = self._bs("--json", "next", "--workflow", "pr", "--base", "main")
         self.assertEqual(json.loads(r.stdout)["STATE"], "verify_commits")
 
         # Mark gated -> unlocks open_draft_pr
         mg = self._bs("verify", "mark-gated", "--branch", "feat/demo")
         self.assertEqual(mg.returncode, 0, mg.stderr)
-        r = self._bs("--json", "next", "--workflow", "loop", "--base", "main")
+        r = self._bs("--json", "next", "--workflow", "pr", "--base", "main")
         self.assertEqual(json.loads(r.stdout)["STATE"], "open_draft_pr")
 
         # Full gate line verified by worker still requires orchestrator gate + mark-gated before open_draft_pr
@@ -404,21 +411,21 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         )
         self.assertEqual(v2.returncode, 0, v2.stderr)
         self.assertIn("GATE=lint-and-tests", v2.stdout)
-        r = self._bs("--json", "next", "--workflow", "loop", "--base", "main")
+        r = self._bs("--json", "next", "--workflow", "pr", "--base", "main")
         self.assertEqual(json.loads(r.stdout)["STATE"], "verify_commits")
         mg2 = self._bs("verify", "mark-gated", "--branch", "feat/demo")
         self.assertEqual(mg2.returncode, 0, mg2.stderr)
-        r = self._bs("--json", "next", "--workflow", "loop", "--base", "main")
+        r = self._bs("--json", "next", "--workflow", "pr", "--base", "main")
         self.assertEqual(json.loads(r.stdout)["STATE"], "open_draft_pr")
 
         # PR in-review without delegate -> pending_review
         ph = "*Automated AI review & fix cycle in progress...*"
         self._write_pr("OPEN", True, f"## Review Status: {ph}")
-        r = self._bs("--json", "next", "--workflow", "loop", "--base", "main", "--host", "claude")
+        r = self._bs("--json", "next", "--workflow", "pr", "--base", "main", "--host", "claude")
         self.assertEqual(json.loads(r.stdout)["STATE"], "pending_review")
 
         # PR in-review with --reviewer agy -> pass1_review routed to agy
-        r = self._bs("--json", "next", "--workflow", "loop", "--base", "main", "--host", "claude", "--reviewer", "agy", "--reachable", "claude,agy")
+        r = self._bs("--json", "next", "--workflow", "pr", "--base", "main", "--host", "claude", "--reviewer", "agy", "--reachable", "claude,agy")
         d = json.loads(r.stdout)
         self.assertEqual(d["STATE"], "pass1_review")
         self.assertEqual(d["VERIFY"], "readonly")
@@ -428,21 +435,21 @@ class WorkflowEngineAndPromptTests(BsTestCase):
 
         # Triage outcomes
         for t_status, expected in (("clean", "finalize_followups"), ("needs-fix", "fix_turn"), ("needs-decision", "your_call")):
-            r = self._bs("--json", "next", "--workflow", "loop", "--base", "main", "--fact", f"triage_status={t_status}")
+            r = self._bs("--json", "next", "--workflow", "pr", "--base", "main", "--fact", f"triage_status={t_status}")
             self.assertEqual(json.loads(r.stdout)["STATE"], expected)
-        r = self._bs("--json", "next", "--workflow", "loop", "--base", "main", "--fact", "triage_status=needs-decision")
+        r = self._bs("--json", "next", "--workflow", "pr", "--base", "main", "--fact", "triage_status=needs-decision")
         d = json.loads(r.stdout)
         self.assertEqual(d["ACTION"], "ask_user")
         self.assertIn("--accept", d["next"])
         self.assertTrue(any("YOUR_CALL" in rule for rule in d["RULES"]))
         # An unknown triage status never falls through to a fix or a pass.
-        r = self._bs("--json", "next", "--workflow", "loop", "--base", "main", "--fact", "triage_status=docs-only")
+        r = self._bs("--json", "next", "--workflow", "pr", "--base", "main", "--fact", "triage_status=docs-only")
         self.assertEqual(json.loads(r.stdout)["STATE"], "pass1_review")
 
         # fix-used -> pass2_review (never fix_turn)
         state_block = '<!-- bs-review-state:v1\n{"fix_used":true,"fix_shas":["abc1234"],"passes":["Pass 1","Fix"],"accepted":["old bug"]}\n-->'
         self._write_pr("OPEN", True, f"## Review Status: {ph}\n\n{state_block}", fixes=1)
-        r = self._bs("--json", "next", "--workflow", "loop", "--base", "main", "--host", "claude", "--reachable", "claude")
+        r = self._bs("--json", "next", "--workflow", "pr", "--base", "main", "--host", "claude", "--reachable", "claude")
         d = json.loads(r.stdout)
         self.assertEqual(d["STATE"], "pass2_review")
         self.assertEqual(d["PASS"], 2)
@@ -452,21 +459,21 @@ class WorkflowEngineAndPromptTests(BsTestCase):
 
         # Pass 2 clean or blocked both finalize; blocked finalizes as BLOCKED_BY_DEFECTS
         for p_status, review_status in (("clean", "PASSED"), ("blocked", "BLOCKED_BY_DEFECTS")):
-            r = self._bs("--json", "next", "--workflow", "loop", "--base", "main", "--fact", f"pass2_status={p_status}")
+            r = self._bs("--json", "next", "--workflow", "pr", "--base", "main", "--fact", f"pass2_status={p_status}")
             d = json.loads(r.stdout)
             self.assertEqual((d["STATE"], d["REVIEW_STATUS"]), ("finalize_followups", review_status))
             self.assertIn("review followups", d["next"])
-        r = self._bs("--json", "next", "--workflow", "loop", "--base", "main", "--fact", "pass2_status=missed")
+        r = self._bs("--json", "next", "--workflow", "pr", "--base", "main", "--fact", "pass2_status=missed")
         self.assertEqual(json.loads(r.stdout)["STATE"], "pass2_review", "old statuses match nothing")
 
         # gated:BLOCKED_BY_DEFECTS blocks without user_granted, dispatches with comment_then_set when granted
         self._write_pr("OPEN", True, "## Review Status\n\n**Gate:** BLOCKED_BY_DEFECTS (2 passes)")
-        r = self._bs("--json", "next", "--workflow", "loop", "--base", "main")
+        r = self._bs("--json", "next", "--workflow", "pr", "--base", "main")
         db = json.loads(r.stdout)
         self.assertEqual(db["STATE"], "blocked_by_defects")
         self.assertEqual(db["PR_STATE"], "gated")
         self.assertEqual(db["PR_GATE"], "BLOCKED_BY_DEFECTS")
-        r = self._bs("--json", "next", "--workflow", "loop", "--base", "main", "--fact", "user_granted=true", "--host", "claude", "--reachable", "claude")
+        r = self._bs("--json", "next", "--workflow", "pr", "--base", "main", "--fact", "user_granted=true", "--host", "claude", "--reachable", "claude")
         d = json.loads(r.stdout)
         self.assertEqual(d["STATE"], "user_granted_fix")
         self.assertEqual(d["PR_STATE"], "gated")
@@ -476,11 +483,11 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         # Once user-granted fix is recorded (last pass starts with "Fix"), user_granted advances to Pass 3 verifier & preserves comment_then_set
         state_block_u = '<!-- bs-review-state:v1\n{"fix_used":true,"fix_shas":["abc1234","def5678"],"passes":["Pass 1","Fix","Pass 2","Fix 2"],"accepted":[]}\n-->'
         self._write_pr("OPEN", True, f"## Review Status\n\n**Gate:** BLOCKED_BY_DEFECTS (2 passes)\n\n{state_block_u}", fixes=2)
-        ru = self._bs("--json", "next", "--workflow", "loop", "--base", "main", "--fact", "user_granted=true", "--host", "claude", "--reachable", "claude")
+        ru = self._bs("--json", "next", "--workflow", "pr", "--base", "main", "--fact", "user_granted=true", "--host", "claude", "--reachable", "claude")
         du = json.loads(ru.stdout)
         self.assertEqual(du["STATE"], "pass2_review")
         self.assertEqual(du["PASS"], 3)
-        ruc = self._bs("--json", "next", "--workflow", "loop", "--base", "main", "--fact", "user_granted=true", "--fact", "pass2_status=clean")
+        ruc = self._bs("--json", "next", "--workflow", "pr", "--base", "main", "--fact", "user_granted=true", "--fact", "pass2_status=clean")
         duc = json.loads(ruc.stdout)
         self.assertEqual(duc["STATE"], "finalize_followups")
         self.assertEqual(duc["PR_UPDATE_MODE"], "comment_then_set")
@@ -510,12 +517,12 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         head_full = self._git("rev-parse", "HEAD")
         r = self._bs("--json", "next", "--workflow", "exec", "--plan", "plans/alpha-plan.md")
         d = json.loads(r.stdout)
-        self.assertEqual(d["STATE"], "run_task_loop")
+        self.assertEqual(d["STATE"], "run_task")
         self.assertEqual(d["TASK_ID"], "1.1")
         self.assertEqual(d["TASK_TITLE"], "build")
         self.assertEqual(d["TASK_SINCE"], head_full[:7])
         self.assertEqual(d["RESUME"], "false")
-        self.assertIn("--workflow local-loop", d["NEXT_CMD"])
+        self.assertIn("--workflow local", d["NEXT_CMD"])
         self.assertIn('--plan "plans/alpha-plan.md"', d["NEXT_CMD"])
         self.assertIn('--task-id "1.1"', d["NEXT_CMD"])
         self.assertIn(f'--since "{head_full}"', d["NEXT_CMD"])
@@ -722,16 +729,16 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.assertEqual(s_ovr.returncode, 0, s_ovr.stderr)
         self.assertIn("custom_review", json.loads(s_ovr.stdout)["states"])
 
-    def test_local_loop_lifecycle_never_calls_gh(self) -> None:
+    def test_local_lifecycle_never_calls_gh(self) -> None:
         calls_file = os.path.join(self.fake_dir, "calls")
-        # Starting local-loop on base branch (main) must create a feature/fix branch first
-        r0 = json.loads(self._bs("--json", "next", "--workflow", "local-loop", "--base", "main").stdout)
+        # Starting local on base branch (main) must create a feature/fix branch first
+        r0 = json.loads(self._bs("--json", "next", "--workflow", "local", "--base", "main").stdout)
         self.assertEqual(r0["STATE"], "create_branch")
 
         self._git("checkout", "-q", "-b", "feat/local-only")
 
         # 0 commits -> implement (writer)
-        r1 = json.loads(self._bs("--json", "next", "--workflow", "local-loop", "--base", "main", "--host", "claude", "--reachable", "claude").stdout)
+        r1 = json.loads(self._bs("--json", "next", "--workflow", "local", "--base", "main", "--host", "claude", "--reachable", "claude").stdout)
         self.assertEqual(r1["STATE"], "implement")
         self.assertEqual(r1["VERIFY"], "writer")
 
@@ -740,20 +747,20 @@ class WorkflowEngineAndPromptTests(BsTestCase):
             f.write("x = 1\n")
         self._git("add", "local.py")
         self._git("commit", "-q", "-m", "feat: add local module")
-        r2 = json.loads(self._bs("--json", "next", "--workflow", "local-loop", "--base", "main").stdout)
+        r2 = json.loads(self._bs("--json", "next", "--workflow", "local", "--base", "main").stdout)
         self.assertEqual(r2["STATE"], "verify_commits")
         self.assertEqual(r2["VERIFY_ROLE"], "implementer")
         self.assertIn("--role implementer", r2["NEXT_CMD"])
 
         # Mark gated -> pass1_review (readonly)
         self.assertEqual(self._bs("verify", "mark-gated", "--branch", "feat/local-only").returncode, 0)
-        r3 = json.loads(self._bs("--json", "next", "--workflow", "local-loop", "--base", "main", "--host", "claude", "--reachable", "claude,agy", "--reviewer", "agy").stdout)
+        r3 = json.loads(self._bs("--json", "next", "--workflow", "local", "--base", "main", "--host", "claude", "--reachable", "claude,agy", "--reviewer", "agy").stdout)
         self.assertEqual(r3["STATE"], "pass1_review")
         self.assertEqual(r3["VERIFY"], "readonly")
         self.assertEqual(r3["PROVIDER"], "agy")
 
         # review_status=needs-fix -> fix_turn (writer)
-        r4 = json.loads(self._bs("--json", "next", "--workflow", "local-loop", "--base", "main", "--host", "claude", "--reachable", "claude", "--fact", "review_status=needs-fix").stdout)
+        r4 = json.loads(self._bs("--json", "next", "--workflow", "local", "--base", "main", "--host", "claude", "--reachable", "claude", "--fact", "review_status=needs-fix").stdout)
         self.assertEqual(r4["STATE"], "fix_turn")
         self.assertEqual(r4["VERIFY"], "writer")
 
@@ -768,7 +775,7 @@ class WorkflowEngineAndPromptTests(BsTestCase):
                 "--json",
                 "next",
                 "--workflow",
-                "local-loop",
+                "local",
                 "--base",
                 "main",
                 "--fact",
@@ -788,7 +795,7 @@ class WorkflowEngineAndPromptTests(BsTestCase):
                 "--json",
                 "next",
                 "--workflow",
-                "local-loop",
+                "local",
                 "--base",
                 "main",
                 "--host",
@@ -808,14 +815,14 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.assertIn("--no-pr-state", r5["NEXT_CMD"])
 
         # pass2_status=clean -> done (terminal, no push/PR)
-        r6 = json.loads(self._bs("--json", "next", "--workflow", "local-loop", "--base", "main", "--fact", "pass2_status=clean").stdout)
+        r6 = json.loads(self._bs("--json", "next", "--workflow", "local", "--base", "main", "--fact", "pass2_status=clean").stdout)
         self.assertEqual(r6["STATE"], "done")
         self.assertEqual(r6["ACTION"], "stop")
 
         # Second task on the same branch with `--fact since=<head>` starts at implement cleanly
-        r7 = json.loads(self._bs("--json", "next", "--workflow", "local-loop", "--base", "main", "--fact", f"since={fix_sha}").stdout)
+        r7 = json.loads(self._bs("--json", "next", "--workflow", "local", "--base", "main", "--fact", f"since={fix_sha}").stdout)
         self.assertEqual(r7["STATE"], "implement")
-        self.assertFalse(os.path.exists(calls_file), f"local-loop unexpectedly invoked gh: {calls_file}")
+        self.assertFalse(os.path.exists(calls_file), f"local workflow unexpectedly invoked gh: {calls_file}")
 
     def test_pr_body_renders_plan_tasks_gates_and_notes(self) -> None:
         os.makedirs(os.path.join(self.repo, "plans"), exist_ok=True)
@@ -905,18 +912,18 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.assertEqual(stale.returncode, 2)
         self.assertIn("origin/feat/deleted-base not found", stale.stderr)
 
-    def test_loop_end_to_end_pr_fix_and_pass3_replay(self) -> None:
+    def test_pr_end_to_end_fix_and_pass3_replay(self) -> None:
         self._init_bare_origin()
 
         # Start on main -> create_branch -> run `bs branch create`
-        s0 = json.loads(self._bs("--json", "next", "--workflow", "loop").stdout)
+        s0 = json.loads(self._bs("--json", "next", "--workflow", "pr").stdout)
         self.assertEqual(s0["STATE"], "create_branch")
         self.assertIn("branch create", s0["NEXT_CMD"])
         bc = self._bs("branch", "create", "feat/e2e-loop", "--base", "main")
         self.assertEqual(bc.returncode, 0, bc.stderr)
 
         # implement -> commit -> verify_commits (stays blocked until mark-gated)
-        s1 = json.loads(self._bs("--json", "next", "--workflow", "loop", "--host", "claude", "--reachable", "claude").stdout)
+        s1 = json.loads(self._bs("--json", "next", "--workflow", "pr", "--host", "claude", "--reachable", "claude").stdout)
         self.assertEqual(s1["STATE"], "implement")
         pre_sha = self._git("rev-parse", "HEAD")
         with open(os.path.join(self.repo, "feature.py"), "w", encoding="utf-8") as f:
@@ -925,18 +932,18 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self._git("commit", "-q", "-m", "feat: add feature")
         imp_sha = self._git("rev-parse", "--short", "HEAD")
 
-        s2 = json.loads(self._bs("--json", "next", "--workflow", "loop").stdout)
+        s2 = json.loads(self._bs("--json", "next", "--workflow", "pr").stdout)
         self.assertEqual(s2["STATE"], "verify_commits")
         vc = self._bs(
             "verify", "commits", "--branch", "feat/e2e-loop", "--base", "main", "--role", "implementer",
             "--since", pre_sha, "--gate-line", f"Full gate: exit 0 @ {imp_sha} (2s)",
         )
         self.assertEqual(vc.returncode, 0, vc.stderr)
-        self.assertEqual(json.loads(self._bs("--json", "next", "--workflow", "loop").stdout)["STATE"], "verify_commits")
+        self.assertEqual(json.loads(self._bs("--json", "next", "--workflow", "pr").stdout)["STATE"], "verify_commits")
         self.assertEqual(self._bs("verify", "mark-gated", "--branch", "feat/e2e-loop").returncode, 0)
 
         # open_draft_pr -> push & stateful `gh pr create --draft` -> pass1_review
-        s3 = json.loads(self._bs("--json", "next", "--workflow", "loop").stdout)
+        s3 = json.loads(self._bs("--json", "next", "--workflow", "pr").stdout)
         self.assertEqual(s3["STATE"], "open_draft_pr")
         self.assertIn('pr body --summary-file <summary.md> --task "<task>"', s3["NEXT_CMD"])
         self.assertTrue(any("only via" in r and "pr body" in r for r in s3["RULES"]))
@@ -958,7 +965,7 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         )
         self.assertIn("pull/1", pr_res.stdout)
 
-        s4 = json.loads(self._bs("--json", "next", "--workflow", "loop", "--host", "claude", "--reachable", "claude,agy", "--reviewer", "agy").stdout)
+        s4 = json.loads(self._bs("--json", "next", "--workflow", "pr", "--host", "claude", "--reachable", "claude,agy", "--reviewer", "agy").stdout)
         self.assertEqual(s4["STATE"], "pass1_review")
         self.assertEqual(s4["PROVIDER"], "agy")
 
@@ -973,14 +980,14 @@ class WorkflowEngineAndPromptTests(BsTestCase):
             )
         chk1 = json.loads(self._bs("--json", "review", "check", "--pass", "1", p1_reply).stdout)
         self.assertEqual((chk1["fields"]["SUMMARY"], chk1["fields"]["YOUR_CALL"]), ("needs-decision", 1))
-        s4b = json.loads(self._bs("--json", "next", "--workflow", "loop", "--fact", "triage_status=needs-decision").stdout)
+        s4b = json.loads(self._bs("--json", "next", "--workflow", "pr", "--fact", "triage_status=needs-decision").stdout)
         self.assertEqual((s4b["STATE"], s4b["ACTION"]), ("your_call", "ask_user"))
         accepted = "`run()` returns 1 where the task says 0"
         self.assertEqual(self._bs("review", "record", "feat/e2e-loop", "--accept", accepted).returncode, 0)
         chk1 = json.loads(self._bs("--json", "review", "check", "--pass", "1", "--accept", accepted, p1_reply).stdout)
         self.assertEqual((chk1["fields"]["SUMMARY"], chk1["blocking"]), ("needs-fix", ["Missing zero check in `feature.py` (`run()`)"]))
 
-        s5 = json.loads(self._bs("--json", "next", "--workflow", "loop", "--host", "claude", "--reachable", "claude", "--fact", "triage_status=needs-fix").stdout)
+        s5 = json.loads(self._bs("--json", "next", "--workflow", "pr", "--host", "claude", "--reachable", "claude", "--fact", "triage_status=needs-fix").stdout)
         self.assertEqual(s5["STATE"], "fix_turn")
 
         # Fixer commits, verifies, pushes, records Fix -> Pass 2
@@ -997,7 +1004,7 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self._git("push", "-q", "origin", "HEAD")
         self.assertEqual(self._bs("review", "record", "feat/e2e-loop", "--fix-used", "--fix-sha", fix1, "--pass", "Pass 1", "--pass", "Fix").returncode, 0)
 
-        s6 = json.loads(self._bs("--json", "next", "--workflow", "loop", "--host", "claude", "--reachable", "claude").stdout)
+        s6 = json.loads(self._bs("--json", "next", "--workflow", "pr", "--host", "claude", "--reachable", "claude").stdout)
         self.assertEqual(s6["STATE"], "pass2_review")
         self.assertEqual(s6["PASS"], 2)
         self.assertEqual(s6["FIX_SHAS"], fix1)
@@ -1010,7 +1017,7 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.assertIn(f"ACCEPTED {accepted}", accepted_now)
         chk2 = json.loads(self._bs("--json", "review", "check", "--pass", "2", "--accept", accepted, p2_reply).stdout)
         self.assertEqual(chk2["fields"]["SUMMARY"], "blocked")
-        s7 = json.loads(self._bs("--json", "next", "--workflow", "loop", "--fact", "pass2_status=blocked").stdout)
+        s7 = json.loads(self._bs("--json", "next", "--workflow", "pr", "--fact", "pass2_status=blocked").stdout)
         self.assertEqual(s7["STATE"], "finalize_followups")
         self.assertEqual(s7["REVIEW_STATUS"], "BLOCKED_BY_DEFECTS")
         rep1 = os.path.join(self.tmp, "rep1.md")
@@ -1023,10 +1030,10 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         for heading in ("## Summary", "## Completed Tasks", "## Quality Gates", "## Review Status", "### Findings"):
             self.assertIn(heading, pr_body)
         self.assertLess(pr_body.index("## Quality Gates"), pr_body.index("**Gate:** BLOCKED_BY_DEFECTS"))
-        self.assertEqual(json.loads(self._bs("--json", "next", "--workflow", "loop").stdout)["STATE"], "blocked_by_defects")
+        self.assertEqual(json.loads(self._bs("--json", "next", "--workflow", "pr").stdout)["STATE"], "blocked_by_defects")
 
         # User grants Fix Turn -> user_granted_fix -> commit + record Fix 2 -> Pass 3 -> clean -> comment_then_set -> wait_ci -> already_ready
-        s8 = json.loads(self._bs("--json", "next", "--workflow", "loop", "--fact", "user_granted=true", "--host", "claude", "--reachable", "claude").stdout)
+        s8 = json.loads(self._bs("--json", "next", "--workflow", "pr", "--fact", "user_granted=true", "--host", "claude", "--reachable", "claude").stdout)
         self.assertEqual(s8["STATE"], "user_granted_fix")
         self.assertEqual(s8["PR_UPDATE_MODE"], "comment_then_set")
 
@@ -1043,12 +1050,12 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self._git("push", "-q", "origin", "HEAD")
         self.assertEqual(self._bs("review", "record", "feat/e2e-loop", "--fix-sha", fix2, "--pass", "Pass 2", "--pass", "Fix 2").returncode, 0)
 
-        s9 = json.loads(self._bs("--json", "next", "--workflow", "loop", "--fact", "user_granted=true", "--host", "claude", "--reachable", "claude").stdout)
+        s9 = json.loads(self._bs("--json", "next", "--workflow", "pr", "--fact", "user_granted=true", "--host", "claude", "--reachable", "claude").stdout)
         self.assertEqual(s9["STATE"], "pass2_review")
         self.assertEqual(s9["PASS"], 3)
         self.assertEqual(s9["FIX_SHAS"], f"{fix1},{fix2}")
 
-        s10 = json.loads(self._bs("--json", "next", "--workflow", "loop", "--fact", "user_granted=true", "--fact", "pass2_status=clean").stdout)
+        s10 = json.loads(self._bs("--json", "next", "--workflow", "pr", "--fact", "user_granted=true", "--fact", "pass2_status=clean").stdout)
         self.assertEqual(s10["STATE"], "finalize_followups")
         self.assertEqual(s10["REVIEW_STATUS"], "PASSED")
         self.assertEqual(s10["PR_UPDATE_MODE"], "comment_then_set")
@@ -1065,13 +1072,13 @@ class WorkflowEngineAndPromptTests(BsTestCase):
 
         subprocess.run(["gh", "pr", "comment", "feat/e2e-loop", "--body-file", rep1], cwd=self.repo, env=self.env, check=True)
         self.assertEqual(self._bs("review", "set", "feat/e2e-loop", "PASSED", "3 passes").returncode, 0)
-        s11 = json.loads(self._bs("--json", "next", "--workflow", "loop").stdout)
+        s11 = json.loads(self._bs("--json", "next", "--workflow", "pr").stdout)
         self.assertEqual(s11["STATE"], "wait_ci")
         ci_res = self._bs("--json", "review", "ci", "feat/e2e-loop", "3 passes")
         self.assertEqual(ci_res.returncode, 0, ci_res.stderr)
         self.assertEqual(json.loads(ci_res.stdout)["status"], "PASSED")
         self.assertEqual(json.loads(ci_res.stdout)["ci"], "pass")
-        self.assertEqual(json.loads(self._bs("--json", "next", "--workflow", "loop").stdout)["STATE"], "already_ready")
+        self.assertEqual(json.loads(self._bs("--json", "next", "--workflow", "pr").stdout)["STATE"], "already_ready")
         self.assertTrue(os.path.isfile(os.path.join(self.fake_dir, "comments.log")))
 
     def test_exec_end_to_end_flat_tasks_replay(self) -> None:
@@ -1098,10 +1105,10 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.assertEqual(pb.returncode, 0, pb.stderr)
         self.assertEqual(self._git("rev-parse", "--abbrev-ref", "HEAD"), "feat/beta")
 
-        # Task 1 ready to run via local-loop on feat/beta (no gh calls)
+        # Task 1 ready to run via local on feat/beta (no gh calls)
         since1 = self._git("rev-parse", "HEAD")
         e1 = json.loads(self._bs("--json", "next", "--workflow", "exec", "--plan", "plans/beta-plan.md").stdout)
-        self.assertEqual(e1["STATE"], "run_task_loop")
+        self.assertEqual(e1["STATE"], "run_task")
         self.assertEqual(e1["RESUME"], "false")
         self.assertEqual(e1["TASK_ID"], "1")
         self.assertEqual(e1["TASK_TITLE"], "core")
@@ -1116,9 +1123,9 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.assertIn("feat/beta-phase-1", e_legacy["next"])
         self._git("branch", "-D", "feat/beta-phase-1")
 
-        # Drive local-loop for Task 1: implement -> commit + check off
+        # Drive local for Task 1: implement -> commit + check off
         ll_base_args = (
-            "--json", "next", "--workflow", "local-loop", "--branch", "feat/beta", "--base", "main",
+            "--json", "next", "--workflow", "local", "--branch", "feat/beta", "--base", "main",
             "--plan", "plans/beta-plan.md", "--task-id", "1", "--since", since1,
             "--host", "claude", "--reachable", "claude",
         )
@@ -1140,7 +1147,7 @@ class WorkflowEngineAndPromptTests(BsTestCase):
 
         # Re-running exec before Task 1's review finishes must resume Task 1 (never skip to Task 2).
         e1_unrev = json.loads(self._bs("--json", "next", "--workflow", "exec", "--plan", "plans/beta-plan.md").stdout)
-        self.assertEqual(e1_unrev["STATE"], "run_task_loop")
+        self.assertEqual(e1_unrev["STATE"], "run_task")
         self.assertEqual(e1_unrev["RESUME"], "true")
         self.assertEqual(e1_unrev["TASK_ID"], "1")
         self.assertIn(f'--since "{since1}"', e1_unrev["NEXT_CMD"])
@@ -1155,7 +1162,7 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.commit_file(self.repo, "core.py", "core = 2\n", "fix(beta): address review feedback")
         c1_fix = self._git("rev-parse", "--short", "HEAD")
         e1_res = json.loads(self._bs("--json", "next", "--workflow", "exec", "--plan", "plans/beta-plan.md").stdout)
-        self.assertEqual(e1_res["STATE"], "run_task_loop")
+        self.assertEqual(e1_res["STATE"], "run_task")
         self.assertEqual(e1_res["RESUME"], "true")
         self.assertEqual(e1_res["TASK_ID"], "1")
         self.assertIn(f'--since "{since1}"', e1_res["NEXT_CMD"])
@@ -1183,19 +1190,19 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         # Back in exec -> Task 2 with new --since pointing at Task 1's reviewed HEAD, still zero gh calls
         since2 = self._git("rev-parse", "HEAD")
         e2 = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
-        self.assertEqual(e2["STATE"], "run_task_loop")
+        self.assertEqual(e2["STATE"], "run_task")
         self.assertEqual(e2["RESUME"], "false")
         self.assertEqual(e2["TASK_ID"], "2")
         self.assertIn(f'--since "{since2}"', e2["NEXT_CMD"])
         t2_imp = json.loads(
             self._bs(
-                "--json", "next", "--workflow", "local-loop", "--branch", "feat/beta", "--base", "main",
+                "--json", "next", "--workflow", "local", "--branch", "feat/beta", "--base", "main",
                 "--plan", "plans/beta-plan.md", "--task-id", "2", "--since", since2,
                 "--host", "claude", "--reachable", "claude",
             ).stdout
         )
         self.assertEqual(t2_imp["STATE"], "implement")
-        self.assertFalse(os.path.exists(gh_calls), "exec task loop must not invoke gh")
+        self.assertFalse(os.path.exists(gh_calls), "exec task run must not invoke gh")
 
         # Check off Task 2 (final task) -> exec must resume review before allowing finalize_plan
         with open(plan_file, "w", encoding="utf-8") as f:
@@ -1206,7 +1213,7 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self._git("add", "plans/beta-plan.md")
         self._git("commit", "-q", "-m", "feat(beta): polish (Task 2)")
         e2_unrev = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
-        self.assertEqual(e2_unrev["STATE"], "run_task_loop")
+        self.assertEqual(e2_unrev["STATE"], "run_task")
         self.assertEqual(e2_unrev["RESUME"], "true")
         self.assertEqual(e2_unrev["TASK_ID"], "2")
         self.assertIn(f'--since "{since2}"', e2_unrev["NEXT_CMD"])
@@ -1232,7 +1239,7 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self._git("checkout", "-q", "feat/beta")
         self._git("merge", "-q", "--no-edit", "feat/side-work")
         e3_side = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
-        self.assertEqual(e3_side["STATE"], "run_task_loop")
+        self.assertEqual(e3_side["STATE"], "run_task")
         self.assertEqual(e3_side["RESUME"], "true")
         self.assertIn(f'--since "{pre_side}"', e3_side["NEXT_CMD"])
         self._git("reset", "-q", "--hard", pre_side)
@@ -1279,7 +1286,7 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.assertEqual(e7["STATE"], "plan_closed")
         self.assertIn("no active plan", e7["next"])
 
-    def test_local_loop_no_remote_end_to_end(self) -> None:
+    def test_local_no_remote_end_to_end(self) -> None:
         nr_repo = os.path.join(self.tmp, "no-remote")
         os.makedirs(nr_repo)
         subprocess.run(["git", "init", "-q"], cwd=nr_repo, env=self.env, check=True)
@@ -1300,12 +1307,12 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         if os.path.exists(gh_calls):
             os.unlink(gh_calls)
 
-        n0 = json.loads(nr_bs("--json", "next", "--workflow", "local-loop").stdout)
+        n0 = json.loads(nr_bs("--json", "next", "--workflow", "local").stdout)
         self.assertEqual(n0["STATE"], "create_branch")
         self.assertIn("--local", n0["NEXT_CMD"])
         self.assertEqual(nr_bs("branch", "create", "feat/no-remote", "--base", "main", "--local").returncode, 0)
 
-        n1 = json.loads(nr_bs("--json", "next", "--workflow", "local-loop", "--base", "main", "--host", "claude", "--reachable", "claude").stdout)
+        n1 = json.loads(nr_bs("--json", "next", "--workflow", "local", "--base", "main", "--host", "claude", "--reachable", "claude").stdout)
         self.assertEqual(n1["STATE"], "implement")
         with open(os.path.join(nr_repo, "app.py"), "w", encoding="utf-8") as f:
             f.write("v = 1\n")
@@ -1313,16 +1320,16 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         subprocess.run(["git", "commit", "-q", "-m", "feat: v1"], cwd=nr_repo, env=self.env, check=True)
         c1 = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=nr_repo, env=self.env, text=True, capture_output=True, check=True).stdout.strip()
 
-        self.assertEqual(json.loads(nr_bs("--json", "next", "--workflow", "local-loop", "--base", "main").stdout)["STATE"], "verify_commits")
+        self.assertEqual(json.loads(nr_bs("--json", "next", "--workflow", "local", "--base", "main").stdout)["STATE"], "verify_commits")
         self.assertEqual(nr_bs("verify", "commits", "--branch", "feat/no-remote", "--base", "main", "--role", "implementer", "--gate-line", f"Full gate: exit 0 @ {c1} (1s)").returncode, 0)
-        self.assertEqual(json.loads(nr_bs("--json", "next", "--workflow", "local-loop", "--base", "main").stdout)["STATE"], "verify_commits")
+        self.assertEqual(json.loads(nr_bs("--json", "next", "--workflow", "local", "--base", "main").stdout)["STATE"], "verify_commits")
         self.assertEqual(nr_bs("verify", "mark-gated", "--branch", "feat/no-remote").returncode, 0)
 
-        n3 = json.loads(nr_bs("--json", "next", "--workflow", "local-loop", "--base", "main", "--host", "claude", "--reachable", "claude").stdout)
+        n3 = json.loads(nr_bs("--json", "next", "--workflow", "local", "--base", "main", "--host", "claude", "--reachable", "claude").stdout)
         self.assertEqual(n3["STATE"], "pass1_review")
-        self.assertEqual(json.loads(nr_bs("--json", "next", "--workflow", "local-loop", "--base", "main", "--fact", "pass2_status=clean").stdout)["STATE"], "done")
-        self.assertEqual(json.loads(nr_bs("--json", "next", "--workflow", "local-loop", "--base", "main", "--fact", f"since={c1}").stdout)["STATE"], "implement")
-        self.assertFalse(os.path.exists(gh_calls), "no-remote local-loop must never call gh")
+        self.assertEqual(json.loads(nr_bs("--json", "next", "--workflow", "local", "--base", "main", "--fact", "pass2_status=clean").stdout)["STATE"], "done")
+        self.assertEqual(json.loads(nr_bs("--json", "next", "--workflow", "local", "--base", "main", "--fact", f"since={c1}").stdout)["STATE"], "implement")
+        self.assertFalse(os.path.exists(gh_calls), "no-remote local workflow must never call gh")
 
 
 if __name__ == "__main__":
