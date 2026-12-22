@@ -48,6 +48,9 @@ For every role brief (`Implementer`, `Defect Fixer`, `Code Reviewer (Pass 1)`, `
 - `"{{BS_CLI}}"` (also `bs` on `PATH`) drives the workflow (`next`), renders worker prompts (`prompt`), and does every mechanical git, plan, PR, and review step (`bs` alone lists them; `--json` for structured output). Never redo its work by hand or work around it.
 - **On a non-zero exit** it prints `next: <action>` as its last stderr line (`gate run` passes through the wrapped command's exit code). Do exactly that action. Commands that decide something (`next`, `review ci`) print `next:` on stdout.
 
+## User prompts
+When an interactive skill or orchestrator asks the user to choose among options (`ACTION=ask_user`, a `your call` item, dirty-tree recovery, or a plan/follow-up decision), print any needed context first, then call the host's structured user-input tool (`AskUserQuestion`, `request_user_input`, `ask_question`, etc.) when available so the UI shows clickable choices and triggers a notification. Fall back to plain text only if the host has no such tool. Never call interactive prompts from a dispatched worker thread.
+
 ## Probes
 - **Location**: the host's scratch dir, or, when a probe needs repo-relative imports, the dir `"{{BS_CLI}}" tree probes` prints (`.probes/`, hidden from git but not from linters). Never in source or test dirs.
 - **Cleanup**: delete `.probes/` before any format or lint run, any commit, and returning (`bs gate run` and `bs commit` refuse while it exists).

@@ -134,7 +134,7 @@ def _split_pr_state(raw_state: str) -> tuple[str, str]:
 
 def _pr_facts(top: str, opts: dict[str, Any], facts: dict[str, Any]) -> None:
     """`pr` (needs `git`): PR state, gate, and review passes from the branch's PR body."""
-    if facts.get("dirty") and not facts.get("resume_wip_mode"):
+    if facts.get("dirty") and (not facts.get("resume_wip_mode") or facts.get("on_base_branch")):
         facts["pr_state"] = "none"
         facts["pr_gate"] = ""
         facts["pr_gate_note"] = ""
@@ -319,9 +319,6 @@ def _plan_state(top: str, opts: dict[str, Any]) -> dict[str, Any]:
         "drift_note": "",
         "final_pr_state": "none",
     }
-    if dirty and not resume_wip_mode:
-        return facts
-
     plan = opts.get("plan", "")
     if not plan:
         active = list_active_plans(top)
@@ -364,11 +361,12 @@ def _plan_state(top: str, opts: dict[str, Any]) -> dict[str, Any]:
 
     if info["state"] == "closed":
         # A completed plan with its final PR still open ends in `final_pr_open`, not `plan_closed`.
-        final_state, _ = _split_pr_state(inspect_pr(plan_branch, cwd=top)["state"])
-        facts["final_pr_state"] = final_state
+        if not dirty:
+            final_state, _ = _split_pr_state(inspect_pr(plan_branch, cwd=top)["state"])
+            facts["final_pr_state"] = final_state
         return facts
 
-    if not on_plan_branch:
+    if not on_plan_branch or (dirty and not resume_wip_mode):
         return facts
 
     head_full = run_git(["rev-parse", "HEAD"], cwd=top).stdout.strip()

@@ -22,19 +22,19 @@
       "action": "evaluate",
       "transitions": [
         {
-          "trigger": "dirty_tree",
-          "target": "plan_blocked",
-          "when": { "dirty": true, "resume_wip_mode": "" },
-          "set": {
-            "blocked_next": "working tree is dirty (or .probes/ exists): stop and list the paths without touching them; never finish task code inline (if interrupted WIP on the plan branch, ask the user whether to keep WIP and dispatch a fresh worker with `--fact resume_wip=true` — or `resume_wip=implementer` / `resume_wip=fixer` if commits already exist — discard WIP with explicit confirmation, or stop)"
-          }
-        },
-        {
           "trigger": "no_active_plan",
           "target": "plan_closed",
           "when": { "plan_missing": true },
           "set": {
             "closed_next": "no active plan found under plans/; run /bs-plan to create one first"
+          }
+        },
+        {
+          "trigger": "dirty_multiple_plans",
+          "target": "plan_blocked",
+          "when": { "dirty": true, "active_plan_count": { "gt": 1 } },
+          "set": {
+            "blocked_next": "working tree is dirty (or .probes/ exists) with multiple active plans ({active_plans_disp}): stop and list the uncommitted paths without touching them; pass `--plan <path>` on its plan branch or clean the working tree first"
           }
         },
         {
@@ -60,8 +60,13 @@
           "target": "plan_blocked",
           "when": { "dirty": true, "on_plan_branch": false },
           "set": {
-            "blocked_next": "working tree is dirty while not on `{plan_branch}`: cannot resume WIP off the plan branch; clean the working tree or switch to `{plan_branch}` first"
+            "blocked_next": "working tree is dirty (or .probes/ exists) while not on `{plan_branch}`: stop and list the uncommitted paths without touching them; clean the working tree or switch to `{plan_branch}` first"
           }
+        },
+        {
+          "trigger": "dirty_tree",
+          "target": "dirty_tree",
+          "when": { "dirty": true, "resume_wip_mode": "" }
         },
         {
           "trigger": "need_plan_branch",
@@ -73,6 +78,16 @@
           "target": "check_plan_state",
           "when": { "on_plan_branch": true }
         }
+      ]
+    },
+    "dirty_tree": {
+      "description": "Working tree or .probes/ is dirty before execution starts; ask how to proceed.",
+      "action": "ask_user",
+      "next": "working tree is dirty (or .probes/ exists): list the paths without touching them and never finish task code inline; ask the user via your structured question tool to pick: (1) keep WIP and dispatch a fresh worker (`--fact resume_wip=true`, or `resume_wip=implementer` / `resume_wip=fixer` if commits already exist), (2) discard WIP and start fresh (only after they confirm), or (3) stop and leave as-is",
+      "transitions": [
+        { "trigger": "keep_wip", "target": "check_plan_state" },
+        { "trigger": "discarded", "target": "select_plan" },
+        { "trigger": "stop_chosen", "target": "plan_blocked" }
       ]
     },
     "ask_plan": {

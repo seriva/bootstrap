@@ -21,5 +21,5 @@ Invoking `/bs-run <workflow> [options]` drives any named workflow in `workflows/
    - `run_command` → execute `NEXT_CMD` / `next:`.
    - `run_workflow` → run the named child workflow (`NEXT_CMD` or `/bs-run <child>`), then continue.
    - `run_inline` → read the role's brief in `$TARGET_REPO` and execute it inline.
-   - `ask_user` → ask the user once, then re-run `next` with `--fact key=value`.
+   - `ask_user` → ask the user once per **User prompts** (conventions-core), then re-run `next` with `--fact key=value` (or stop if they chose to stop).
    - `stop` → report the `next:` summary and any PR URL, then stop.

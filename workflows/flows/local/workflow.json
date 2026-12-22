@@ -20,6 +20,14 @@
       "action": "evaluate",
       "transitions": [
         {
+          "trigger": "dirty_on_base",
+          "target": "dirty_unresumable",
+          "when": { "dirty": true, "on_base_branch": true },
+          "set": {
+            "unresumable_next": "working tree is dirty (or .probes/ exists) on base branch `{branch}`: stop and list the uncommitted paths without touching them; clean or commit the edits, or switch to a feature branch first"
+          }
+        },
+        {
           "trigger": "interrupted_worker",
           "target": "interrupted_worker",
           "when": { "dirty": true, "resume_wip_mode": "", "commits_ahead": { "gt": 0 } }
@@ -28,14 +36,6 @@
           "trigger": "dirty_tree",
           "target": "dirty_tree",
           "when": { "dirty": true, "resume_wip_mode": "" }
-        },
-        {
-          "trigger": "dirty_on_base",
-          "target": "dirty_unresumable",
-          "when": { "dirty": true, "on_base_branch": true },
-          "set": {
-            "unresumable_next": "working tree is dirty on base branch `{branch}`: cannot resume WIP on the base branch; clean or commit the edits, or switch to a feature branch first"
-          }
         },
         {
           "trigger": "resume_wip_fixer_no_commits",
@@ -152,16 +152,31 @@
       ]
     },
     "dirty_tree": {
-      "description": "Working tree or .probes/ is dirty before the local workflow starts.",
-      "action": "stop",
-      "terminal": true,
-      "next": "stop and list uncommitted paths (or leftover .probes/) for the user; never stash, discard, commit, or finish code inline (if interrupted WIP on `{branch}`, ask whether to dispatch a fresh Implementer with `--fact resume_wip=implementer` or `--fact resume_wip=true`, discard with explicit confirmation, or stop)"
+      "description": "Working tree or .probes/ is dirty before the local workflow starts; ask how to proceed.",
+      "action": "ask_user",
+      "next": "list uncommitted paths (or leftover .probes/) without touching them and never finish code inline; ask the user via your structured question tool to pick: (1) keep WIP on `{branch}` and dispatch a fresh Implementer (`--fact resume_wip=implementer` or `--fact resume_wip=true`), (2) discard WIP and start fresh (only after they confirm), or (3) stop and leave as-is",
+      "transitions": [
+        { "trigger": "keep_wip", "target": "implement" },
+        { "trigger": "discarded", "target": "preflight" },
+        { "trigger": "stop_chosen", "target": "dirty_stopped" }
+      ]
     },
     "interrupted_worker": {
-      "description": "Branch has commits ahead of base and uncommitted edits from a stopped worker.",
+      "description": "Branch has commits ahead of base and uncommitted edits from a stopped worker; ask how to proceed.",
+      "action": "ask_user",
+      "next": "report uncommitted paths (and child thread if a worker stopped mid-run) without touching them and never finish code inline; ask the user via your structured question tool to pick: (1) keep WIP and dispatch a fresh Implementer (`--fact resume_wip=implementer`), (2) keep WIP and dispatch a fresh Defect Fixer (`--fact resume_wip=fixer`, with Pass 1 findings), (3) discard WIP (only after they confirm), or (4) stop and leave as-is",
+      "transitions": [
+        { "trigger": "keep_wip_implementer", "target": "implement" },
+        { "trigger": "keep_wip_fixer", "target": "fix_turn" },
+        { "trigger": "discarded", "target": "preflight" },
+        { "trigger": "stop_chosen", "target": "dirty_stopped" }
+      ]
+    },
+    "dirty_stopped": {
+      "description": "User chose to stop and leave uncommitted changes untouched.",
       "action": "stop",
       "terminal": true,
-      "next": "stop and report uncommitted paths (and child thread if a worker stopped mid-run); never stash, discard, commit, or finish code inline — ask the user whether to dispatch a fresh Implementer (`--fact resume_wip=implementer`), a fresh Defect Fixer (`--fact resume_wip=fixer`, with Pass 1 findings), discard WIP (with explicit confirmation), or stop"
+      "next": "leave the uncommitted files as-is and stop"
     },
     "ask_resume_role": {
       "description": "Ask which writer (Implementer or Defect Fixer) left uncommitted WIP on top of unverified commits.",

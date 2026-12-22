@@ -102,7 +102,7 @@ Run by the user to turn open entries in `plans/follow-ups.md` (**Follow-ups** (c
    - Entries that no longer reproduce, or are already scheduled in an active plan → propose them for deletion.
    - Name each entry's root cause by reading the code (Step 2.3), then cluster the entries by root.
 3. **Widen each root** per Step 2.3: probe the root's other paths, not only the logged repros.
-4. **Ask the user**:
+4. **Ask the user** (per **User prompts** (conventions-core)):
    - Present each cluster: root, entries, failing siblings, rough size per Step 4.2.
    - Recommend a target: `<plan-path>`, another active plan whose Scope Rule covers it, or a new `follow-ups-YYYY-MM-DD` plan.
    - Per cluster the user picks **Schedule** (and where), **Defer** (with their reason), or **Drop**.

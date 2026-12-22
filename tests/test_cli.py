@@ -352,11 +352,12 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.assertEqual(r_txt.returncode, 0, r_txt.stderr)
         self.assertIn("RULE Ensure `feat/demo` exists from `origin/main`", r_txt.stdout)
 
-        # Uncommitted edit with 0 commits -> dirty_tree
+        # Uncommitted edit with 0 commits -> dirty_tree (ask_user)
         with open(os.path.join(self.repo, "dirty.txt"), "w", encoding="utf-8") as f:
             f.write("x\n")
         r = self._bs("--json", "next", "--workflow", "pr", "--base", "main")
-        self.assertEqual(json.loads(r.stdout)["STATE"], "dirty_tree")
+        d_dirty = json.loads(r.stdout)
+        self.assertEqual((d_dirty["STATE"], d_dirty["ACTION"]), ("dirty_tree", "ask_user"))
         os.unlink(os.path.join(self.repo, "dirty.txt"))
 
         # Make an unverified commit -> must stop at verify_commits, never open_draft_pr
@@ -366,11 +367,12 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self._git("commit", "-q", "-m", "feat: add app")
         sha = self._git("rev-parse", "--short", "HEAD")
 
-        # Dirty after commit -> interrupted_worker
+        # Dirty after commit -> interrupted_worker (ask_user)
         with open(os.path.join(self.repo, "wip.txt"), "w", encoding="utf-8") as f:
             f.write("wip\n")
         r = self._bs("--json", "next", "--workflow", "pr", "--base", "main")
-        self.assertEqual(json.loads(r.stdout)["STATE"], "interrupted_worker")
+        d_int = json.loads(r.stdout)
+        self.assertEqual((d_int["STATE"], d_int["ACTION"]), ("interrupted_worker", "ask_user"))
         os.unlink(os.path.join(self.repo, "wip.txt"))
 
         r = self._bs("--json", "next", "--workflow", "pr", "--base", "main")
@@ -1392,14 +1394,23 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.assertEqual(bad_rw.returncode, 2)
         self.assertIn("next:", bad_rw.stderr)
 
-        # Dirty tree while still on base branch cannot resume WIP in exec or local (non-looping error).
+        # Dirty tree while still on base branch stops immediately (never prompts with impossible keep-WIP choices) and never calls gh.
+        gh_calls = os.path.join(self.fake_dir, "calls")
+        if os.path.exists(gh_calls):
+            os.unlink(gh_calls)
         wip_file = os.path.join(self.repo, "wip.py")
         with open(wip_file, "w", encoding="utf-8") as f:
             f.write("wip = 1\n")
-        self.assertEqual(json.loads(self._bs("--json", "next", "--workflow", "exec", "--fact", "resume_wip=true").stdout)["STATE"], "plan_blocked")
-        l_base = json.loads(self._bs("--json", "next", "--workflow", "local", "--base", "main", "--fact", "resume_wip=true").stdout)
-        self.assertEqual(l_base["STATE"], "dirty_unresumable")
-        self.assertNotIn("--fact resume_wip=true", l_base["next"])
+        for extra in ((), ("--fact", "resume_wip=true")):
+            e_base = json.loads(self._bs("--json", "next", "--workflow", "exec", *extra).stdout)
+            self.assertEqual((e_base["STATE"], e_base["ACTION"]), ("plan_blocked", "stop"), extra)
+            l_base = json.loads(self._bs("--json", "next", "--workflow", "local", "--base", "main", *extra).stdout)
+            self.assertEqual((l_base["STATE"], l_base["ACTION"]), ("dirty_unresumable", "stop"), extra)
+            self.assertNotIn("--fact resume_wip=true", l_base["next"])
+            p_base = json.loads(self._bs("--json", "next", "--workflow", "pr", "--base", "main", *extra).stdout)
+            self.assertEqual((p_base["STATE"], p_base["ACTION"]), ("dirty_unresumable", "stop"), extra)
+            self.assertNotIn("--fact resume_wip=true", p_base["next"])
+        self.assertFalse(os.path.exists(gh_calls), "pr on dirty base branch must not invoke gh")
         os.unlink(wip_file)
 
         # Create plan branch and finish Task 1 cleanly.
@@ -1418,8 +1429,17 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         with open(wip_file, "w", encoding="utf-8") as f:
             f.write("task2 = 1\n")
         e_blk = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
-        self.assertEqual(e_blk["STATE"], "plan_blocked")
+        self.assertEqual((e_blk["STATE"], e_blk["ACTION"]), ("dirty_tree", "ask_user"))
         self.assertIn("--fact resume_wip=true", e_blk["next"])
+
+        l_dirty = json.loads(
+            self._bs("--json", "next", "--workflow", "local", "--branch", "feat/wip", "--base", "main", "--since", since2).stdout
+        )
+        self.assertEqual((l_dirty["STATE"], l_dirty["ACTION"]), ("dirty_tree", "ask_user"))
+        l_int = json.loads(
+            self._bs("--json", "next", "--workflow", "local", "--branch", "feat/wip", "--base", "main").stdout
+        )
+        self.assertEqual((l_int["STATE"], l_int["ACTION"]), ("interrupted_worker", "ask_user"))
 
         e_wip = json.loads(self._bs("--json", "next", "--workflow", "exec", "--fact", "resume_wip=true").stdout)
         self.assertEqual(e_wip["STATE"], "run_task")
