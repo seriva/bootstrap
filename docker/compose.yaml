@@ -53,6 +53,8 @@ services:
       - gh-config:/home/coder/.config/gh
       # Persist bootstrap settings (models.env: which model each workflow role runs)
       - bootstrap-config:/home/coder/.config/bootstrap
+      # Persist bootstrap review and gate checkpoints across container rebuilds
+      - bootstrap-state:/home/coder/.local/state/bootstrap
       # Persist SSH keys & known_hosts
       - ssh-keys:/home/coder/.ssh
     shm_size: 1gb
@@ -69,5 +71,6 @@ volumes:
   pi-auth:
   gh-config:
   bootstrap-config:
+  bootstrap-state:
   ssh-keys:
 

@@ -448,7 +448,19 @@ class VerifyCommitsTests(BsTestCase):
         self.assertCode(self.run_bs(r, "verify", "mark-blocked", "--branch", "feat/other"), 4)
         self.write(os.path.join(r, "dirty.txt"), "dirty\n")
         self.assertCode(self.run_bs(r, "verify", "mark-reviewed", "--branch", "feat/test-verify"), 5)
+        # Explicit --head restores a review checkpoint on an already-committed ancestor even when dirty WIP sits on top.
+        mr_dirty = self.run_bs(r, "verify", "mark-reviewed", "--branch", "feat/test-verify", "--head", "HEAD")
+        self.assertEqual((mr_dirty.code, mr_dirty.field("HEAD"), mr_dirty.field("REVIEWED")), (0, self.short(r), "true"))
+        self.assertCode(self.run_bs(r, "verify", "mark-reviewed", "--branch", "feat/other", "--head", "HEAD"), 4)
+        self.assertCode(self.run_bs(r, "verify", "mark-reviewed", "--branch", "feat/test-verify", "--head", "no-such-ref"), 2)
         os.remove(os.path.join(r, "dirty.txt"))
+        # Non-ancestor --head is rejected.
+        self.git(r, "checkout", "-q", "-b", "feat/unrelated", "origin/main")
+        self.commit_file(r, "other.js", "x\n", "feat: unrelated")
+        unrelated_sha = self.head(r)
+        self.git(r, "checkout", "-q", "feat/test-verify")
+        self.assertCode(self.run_bs(r, "verify", "mark-reviewed", "--branch", "feat/test-verify", "--head", unrelated_sha), 2)
+        self.git(r, "branch", "-D", "feat/unrelated")
         mr = self.run_bs(r, "verify", "mark-reviewed", "--branch", "feat/test-verify")
         self.assertEqual((mr.code, mr.field("REVIEWED")), (0, "true"))
 

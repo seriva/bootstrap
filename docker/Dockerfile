@@ -71,6 +71,7 @@ WORKDIR /home/coder
 # Pre-create standard config and cache directories
 RUN mkdir -p /home/coder/.npm-global \
     /home/coder/.local/bin \
+    /home/coder/.local/state/bootstrap \
     /home/coder/.t3 \
     /home/coder/.claude \
     /home/coder/.gemini \

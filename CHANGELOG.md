@@ -28,7 +28,8 @@ Versioning: continuous (rolling `[Unreleased]`, calendar sections `[YYYY-MM]` wh
 - **Worktree compatibility**: Workflows work reliably from git worktrees (including T3 Code threads) without diffing stale base branches, breaking on branches checked out elsewhere, or leaking throwaway probes.
 - **PR CI, merge & final-PR reliability**: All-skipped CI checks and merge conflicts are reported accurately, green CI no longer marks a `BLOCKED_BY_DEFECTS` PR ready, and `/bs-run exec` merges base-branch updates before opening and reporting the final PR.
 - **Review accuracy & schema validation**: Reviews verify rewritten tests preserve invariants, catch partial fixes and fix regressions, ignore input rejected by the language itself, and scope user-granted extra reviews to the new fix; `bs schema --validate` rejects unreachable workflow steps.
-- **Sync, installer & Docker stability**: `bs sync` leaves non-bootstrap repos untouched, `bs install` cleans up removed skills and helpers, Claude Code settings persist across container rebuilds, unknown `ENABLED_WORKERS` fail the build, and T3 Code logs stay capped.
+- **Sync, installer & Docker stability**: `bs sync` leaves non-bootstrap repos untouched, `bs install` cleans up removed skills and helpers, Claude Code settings and bootstrap review/gate checkpoints persist across container rebuilds, unknown `ENABLED_WORKERS` fail the build, and T3 Code logs stay capped.
+- **Checkpoint recovery & legacy phase PRs**: `bs verify mark-reviewed --head <rev>` can record a committed review checkpoint while next-task WIP is in the tree, and `/bs-run exec` advances past already-merged legacy phase PRs when no local checkpoint exists yet.
 
 <!-- Add changes here as you work. When cutting a milestone, move this block to a calendar section:
 ## [YYYY-MM]

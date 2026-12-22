@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1620,6 +1621,77 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.assertEqual(pr_ver["STATE"], "verify_commits")
         self.assertIn(f'--plan "{plan_rel}"', pr_ver["NEXT_CMD"])
         self.assertNotIn("--resume-wip", pr_ver["NEXT_CMD"])
+
+    def test_exec_legacy_phase_pr_boundary_and_dirty_mark_reviewed(self) -> None:
+        self._init_bare_origin()
+        plan_rel = "plans/leg-plan.md"
+        plan_file = os.path.join(self.repo, plan_rel)
+        os.makedirs(os.path.dirname(plan_file), exist_ok=True)
+        with open(plan_file, "w", encoding="utf-8") as f:
+            f.write(
+                "# Legacy Phase Plan\n\n**Status:** Draft\n**Base branch:** main\n\n"
+                "## Implementation Tasks\n\n"
+                "### Phase 1: Old\n- [ ] Task 1.1: phase one work\n\n"
+                "### Phase 2: New\n- [ ] Task 2.1: task two work\n- [ ] Task 2.2: task three work\n"
+            )
+        self._git("add", plan_rel)
+        self._git("commit", "-q", "-m", "docs(leg): add plan")
+        self._git("push", "-q", "origin", "main")
+
+        self.assertEqual(self._bs("plan", "branch", plan_rel).returncode, 0)
+        # Simulate a legacy phase PR merged on GitHub, followed by an origin/main sync merge.
+        self._git("checkout", "-q", "-b", "feat/leg-phase-1")
+        with open(plan_file, "w", encoding="utf-8") as f:
+            f.write(
+                "# Legacy Phase Plan\n\n**Status:** In Progress\n**Base branch:** main\n\n"
+                "## Implementation Tasks\n\n"
+                "### Phase 1: Old\n- [x] Task 1.1: phase one work\n\n"
+                "### Phase 2: New\n- [ ] Task 2.1: task two work\n- [ ] Task 2.2: task three work\n"
+            )
+        self._git("add", plan_rel)
+        self._git("commit", "-q", "-m", "feat(leg): phase one (Task 1.1)")
+        self._git("checkout", "-q", "feat/leg")
+        self._git("merge", "-q", "--no-ff", "feat/leg-phase-1", "-m", "Merge pull request #484 from seriva/feat/leg-phase-1")
+        self._git("branch", "-D", "feat/leg-phase-1")
+
+        self._git("checkout", "-q", "main")
+        self.commit_file(self.repo, "main_sync.txt", "sync\n", "docs: sync main")
+        self._git("push", "-q", "origin", "main")
+        self._git("checkout", "-q", "feat/leg")
+        self._git("merge", "-q", "--no-edit", "origin/main")
+        synced_head = self._git("rev-parse", "HEAD")
+
+        # Wipe any state checkpoint (e.g. fresh container/clone) and verify exec advances past the legacy phase PR + main sync to Task 2.1.
+        shutil.rmtree(os.path.join(self.env["XDG_STATE_HOME"], "bootstrap", "runs"), ignore_errors=True)
+        e_next = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
+        self.assertEqual(e_next["STATE"], "run_task")
+        self.assertEqual(e_next["TASK_ID"], "2.1")
+        self.assertEqual(e_next["RESUME"], "false")
+        self.assertIn(f'--since "{synced_head}"', e_next["NEXT_CMD"])
+
+        # A commit after the phase PR is still detected as unreviewed (Task 2.1), never skipped.
+        with open(plan_file, "w", encoding="utf-8") as f:
+            f.write(
+                "# Legacy Phase Plan\n\n**Status:** In Progress\n**Base branch:** main\n\n"
+                "## Implementation Tasks\n\n"
+                "### Phase 1: Old\n- [x] Task 1.1: phase one work\n\n"
+                "### Phase 2: New\n- [x] Task 2.1: task two work\n- [ ] Task 2.2: task three work\n"
+            )
+        self._git("add", plan_rel)
+        self._git("commit", "-q", "-m", "feat(leg): task two (Task 2.1)")
+        t21_head = self._git("rev-parse", "HEAD")
+        e_unrev = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
+        self.assertEqual((e_unrev["STATE"], e_unrev["TASK_ID"], e_unrev["RESUME"]), ("run_task", "2.1", "true"))
+
+        # With uncommitted Task 2.2 WIP on top, restoring the lost checkpoint via `--head HEAD` lets exec resume Task 2.2 cleanly.
+        wip_path = os.path.join(self.repo, "t22.py")
+        with open(wip_path, "w", encoding="utf-8") as f:
+            f.write("t22 = 1\n")
+        mr = self._bs("verify", "mark-reviewed", "--branch", "feat/leg", "--head", "HEAD")
+        self.assertEqual(mr.returncode, 0, mr.stderr)
+        e_t22 = json.loads(self._bs("--json", "next", "--workflow", "exec", "--fact", "resume_wip=true").stdout)
+        self.assertEqual((e_t22["STATE"], e_t22["TASK_ID"], e_t22["RESUME"]), ("run_task", "2.2", "true"))
+        self.assertIn(f'--since "{t21_head}" --fact resume_wip=true', e_t22["NEXT_CMD"])
 
 
 if __name__ == "__main__":

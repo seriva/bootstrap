@@ -209,8 +209,10 @@ def _is_ancestor(top: str, ref_a: str, ref_b: str) -> bool:
 def _unreviewed_base(top: str, plan_branch: str, base_branch: str, base_ref: str, slug: str, head_full: str) -> str:
     """Return the commit SHA up to which `plan_branch` has been reviewed (or plan-branch start).
 
-    Advances past leading plan-header commits (`docs(<slug>): start plan`) and base-branch sync merges
-    so `finalize_plan`'s `git merge origin/<base>` never sends base changes into task review.
+    Advances past merged legacy phase PR commits (`Merge pull request #N from <owner>/feat/<slug>-phase-...`)
+    so branches transitioning from phase PRs do not rewind to Task 1, and past leading plan-header
+    commits (`docs(<slug>): start plan`) and base-branch sync merges so `finalize_plan`'s
+    `git merge origin/<base>` never sends base changes into task review.
     """
     reviewed = ""
     ckpt = state_cache.read_checkpoint(top, plan_branch)
@@ -229,17 +231,28 @@ def _unreviewed_base(top: str, plan_branch: str, base_branch: str, base_ref: str
     if reviewed == head_full:
         return head_full
 
-    base_refs = [r for r in dict.fromkeys((base_ref, base_branch)) if r and has_ref(r, top)]
-    header_subj = f"docs({slug}): start plan"
     commits = [
         c
         for c in run_git(["rev-list", "--first-parent", "--reverse", f"{reviewed}..{head_full}"], cwd=top).stdout.splitlines()
         if c
     ]
+    commit_meta: list[tuple[str, list[str], str]] = []
     for sha in commits:
         info_line = run_git(["show", "-s", "--format=%P%n%s", sha], cwd=top).stdout.splitlines()
         parents = info_line[0].split() if info_line else []
         subj = info_line[1].strip() if len(info_line) > 1 else ""
+        commit_meta.append((sha, parents, subj))
+
+    start_idx = 0
+    phase_pr_re = re.compile(rf"^Merge pull request #\d+ from [^/\s]+/feat/{re.escape(slug)}-phase-\S+")
+    for idx, (sha, parents, subj) in enumerate(commit_meta):
+        if len(parents) == 2 and phase_pr_re.match(subj):
+            reviewed = sha
+            start_idx = idx + 1
+
+    base_refs = [r for r in dict.fromkeys((base_ref, base_branch)) if r and has_ref(r, top)]
+    header_subj = f"docs({slug}): start plan"
+    for sha, parents, subj in commit_meta[start_idx:]:
         if subj == header_subj:
             reviewed = sha
             continue

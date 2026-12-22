@@ -11,7 +11,7 @@ from bs_cli.util import BsError, BsParser, has_ref, print_json, repo_root, run_g
 _VERIFY_USAGE = """\
 Usage: bs verify commits --branch <working-branch> --base <base-branch> --role <implementer|fixer> [options]
        bs verify mark-gated --branch <working-branch>     (records orchestrator gate pass for HEAD)
-       bs verify mark-reviewed --branch <working-branch>  (records task review pass for HEAD)
+       bs verify mark-reviewed --branch <working-branch> [--head <rev>]  (records task review pass for HEAD or committed ancestor)
        bs verify mark-blocked --branch <working-branch> [--reason <text>]  (records blocked review at HEAD)
   --branch <name>       Expected current branch (HEAD)
   --base <branch>       Base branch or ref (checked as origin/<branch>, or literal ref/SHA if it already exists)
@@ -95,13 +95,31 @@ def cmd_verify(args: list[str], json_mode: bool = False) -> int:
         return 0
 
     if sub == "mark-reviewed":
+        parser.add_argument("--head", default="")
         opts, _ = parser.parse(rest)
         branch = opts.branch
+        target_rev = opts.head.strip()
         if not branch:
             parser.error("")
         top = repo_root(prefix="bs verify", next_action="run inside TARGET_REPO")
-        _check_clean_branch(top, branch)
-        head_full = run_git(["rev-parse", "HEAD"], cwd=top).stdout.strip()
+        if target_rev:
+            current = run_git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=top).stdout.strip()
+            if current != branch:
+                raise BsError(
+                    4,
+                    f"bs verify: HEAD is '{current}', expected '{branch}'",
+                    "stop and report the branch mismatch",
+                )
+            res = run_git(["rev-parse", "-q", "--verify", f"{target_rev}^{{commit}}"], cwd=top)
+            if res.returncode != 0 or not res.stdout.strip():
+                raise BsError(2, f"bs verify: unknown --head commit: {target_rev}", "fix --head and retry")
+            head_full = res.stdout.strip()
+            anc = run_git(["merge-base", "--is-ancestor", head_full, "HEAD"], cwd=top)
+            if anc.returncode != 0:
+                raise BsError(2, f"bs verify: --head ({target_rev}) is not an ancestor of HEAD", "fix --head and retry")
+        else:
+            _check_clean_branch(top, branch)
+            head_full = run_git(["rev-parse", "HEAD"], cwd=top).stdout.strip()
         state_cache.mark_reviewed(top, branch, head_full)
         if json_mode:
             print_json({"branch": branch, "head": head_full, "reviewed": True})
