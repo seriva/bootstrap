@@ -99,6 +99,20 @@ if [ -x "/opt/bootstrap/install.sh" ]; then
   /opt/bootstrap/install.sh >/dev/null 2>&1 || true
 fi
 
+# Sync container-bundled Pi extensions into the mounted ~/.pi volume (leaving user extensions intact)
+if [ -d "/opt/bootstrap/pi-extensions" ] && [ -d "/home/coder/.pi" ]; then
+  PI_EXT_DEST="/home/coder/.pi/agent/extensions"
+  mkdir -p "$PI_EXT_DEST"
+  for ext in /opt/bootstrap/pi-extensions/*.ts; do
+    [ -f "$ext" ] || continue
+    cp -f "$ext" "$PI_EXT_DEST/$(basename "$ext")"
+  done
+  for existing in "$PI_EXT_DEST"/bs-*.ts; do
+    [ -f "$existing" ] || continue
+    [ -f "/opt/bootstrap/pi-extensions/$(basename "$existing")" ] || rm -f "$existing"
+  done
+fi
+
 # Default Git author config if none exists
 if [ -z "$(git config --global user.name 2>/dev/null || true)" ]; then
   git config --global user.name "${GIT_USER_NAME:-Agent}"
