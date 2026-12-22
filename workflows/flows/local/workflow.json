@@ -22,12 +22,58 @@
         {
           "trigger": "interrupted_worker",
           "target": "interrupted_worker",
-          "when": { "dirty": true, "commits_ahead": { "gt": 0 } }
+          "when": { "dirty": true, "resume_wip_mode": "", "commits_ahead": { "gt": 0 } }
         },
         {
           "trigger": "dirty_tree",
           "target": "dirty_tree",
-          "when": { "dirty": true }
+          "when": { "dirty": true, "resume_wip_mode": "" }
+        },
+        {
+          "trigger": "dirty_on_base",
+          "target": "dirty_unresumable",
+          "when": { "dirty": true, "on_base_branch": true },
+          "set": {
+            "unresumable_next": "working tree is dirty on base branch `{branch}`: cannot resume WIP on the base branch; clean or commit the edits, or switch to a feature branch first"
+          }
+        },
+        {
+          "trigger": "resume_wip_fixer_no_commits",
+          "target": "dirty_unresumable",
+          "when": { "dirty": true, "resume_wip_mode": "fixer", "commits_ahead": { "eq": 0 } },
+          "set": {
+            "unresumable_next": "no implementer commits exist ahead of `{diff_base}` on `{branch}`, so no review fix turn is in progress; re-run with `--fact resume_wip=implementer` if an Implementer stopped, or clean the working tree"
+          }
+        },
+        {
+          "trigger": "resume_wip_fixer",
+          "target": "fix_turn",
+          "when": { "dirty": true, "resume_wip_mode": "fixer" }
+        },
+        {
+          "trigger": "resume_wip_implementer",
+          "target": "implement",
+          "when": { "dirty": true, "resume_wip_mode": "implementer" }
+        },
+        {
+          "trigger": "resume_wip_auto_no_commits",
+          "target": "implement",
+          "when": { "dirty": true, "resume_wip_mode": "auto", "commits_ahead": { "eq": 0 } }
+        },
+        {
+          "trigger": "resume_wip_auto_fixer_gated",
+          "target": "fix_turn",
+          "when": { "dirty": true, "resume_wip_mode": "auto", "head_gated": true }
+        },
+        {
+          "trigger": "resume_wip_auto_fixer_needs_fix",
+          "target": "fix_turn",
+          "when": { "dirty": true, "resume_wip_mode": "auto", "review_status": "needs-fix" }
+        },
+        {
+          "trigger": "resume_wip_auto_ambiguous",
+          "target": "ask_resume_role",
+          "when": { "dirty": true, "resume_wip_mode": "auto" }
         },
         {
           "trigger": "on_base_branch",
@@ -82,6 +128,11 @@
           "when": { "review_status": "needs-fix" }
         },
         {
+          "trigger": "pass1_needs_decision",
+          "target": "your_call",
+          "when": { "review_status": "needs-decision" }
+        },
+        {
           "trigger": "ready_for_review",
           "target": "pass1_review",
           "when": {}
@@ -104,13 +155,28 @@
       "description": "Working tree or .probes/ is dirty before the local workflow starts.",
       "action": "stop",
       "terminal": true,
-      "next": "stop and list uncommitted paths (or leftover .probes/) for the user to clean or commit; never stash, discard, or commit them"
+      "next": "stop and list uncommitted paths (or leftover .probes/) for the user; never stash, discard, commit, or finish code inline (if interrupted WIP on `{branch}`, ask whether to dispatch a fresh Implementer with `--fact resume_wip=implementer` or `--fact resume_wip=true`, discard with explicit confirmation, or stop)"
     },
     "interrupted_worker": {
       "description": "Branch has commits ahead of base and uncommitted edits from a stopped worker.",
       "action": "stop",
       "terminal": true,
-      "next": "stop and report uncommitted paths (and child thread if a worker stopped mid-run); never stash, discard, or commit them yourself"
+      "next": "stop and report uncommitted paths (and child thread if a worker stopped mid-run); never stash, discard, commit, or finish code inline — ask the user whether to dispatch a fresh Implementer (`--fact resume_wip=implementer`), a fresh Defect Fixer (`--fact resume_wip=fixer`, with Pass 1 findings), discard WIP (with explicit confirmation), or stop"
+    },
+    "ask_resume_role": {
+      "description": "Ask which writer (Implementer or Defect Fixer) left uncommitted WIP on top of unverified commits.",
+      "action": "ask_user",
+      "next": "`{branch}` has unverified commits ahead of `{diff_base}` plus uncommitted edits, so `bs next` cannot tell whether an Implementer or Defect Fixer stopped: ask the user and re-run with `--fact resume_wip=implementer` or `--fact resume_wip=fixer` (with Pass 1 findings)",
+      "transitions": [
+        { "trigger": "implementer_chosen", "target": "implement" },
+        { "trigger": "fixer_chosen", "target": "fix_turn" }
+      ]
+    },
+    "dirty_unresumable": {
+      "description": "Working tree is dirty in a state where WIP takeover cannot proceed.",
+      "action": "stop",
+      "terminal": true,
+      "next": "{unresumable_next}"
     },
     "implement": {
       "description": "Dispatch fresh Implementer via delegate_task.",
@@ -119,7 +185,7 @@
       "route_role": "implementer",
       "verify": "writer",
       "rules_ref": "rules.md#implement",
-      "next_cmd": "\"{cli}\" prompt implementer --branch \"{branch}\" --base \"{diff_base}\"{extra_prompt_flags}",
+      "next_cmd": "\"{cli}\" prompt implementer --branch \"{branch}\" --base \"{diff_base}\"{extra_prompt_flags}{prompt_resume_wip_flag}",
       "next": "ensure `{branch}` is checked out, record PRE_WORK_SHA, and dispatch implementer via delegate_task using NEXT_CMD",
       "transitions": [
         { "trigger": "worker_done", "target": "verify_commits" },
@@ -149,7 +215,7 @@
       "verify": "readonly",
       "rules_ref": "rules.md#pass1-review",
       "next_cmd": "\"{cli}\" prompt reviewer --base \"{diff_base}\" --target \"git diff {diff_base}...HEAD\" --pass 1{plan_flag}",
-      "next": "dispatch Code Reviewer (Pass 1) via delegate_task using NEXT_CMD, run `review check --pass 1 <reply.md>` (settle any YOUR_CALL items with the user first, per the rules), and re-run `next` with `--fact review_status=<SUMMARY>`",
+      "next": "dispatch Code Reviewer (Pass 1) via delegate_task using NEXT_CMD, run `review check --pass 1 <reply.md>`, and re-run `next` with `--fact review_status=<SUMMARY>`",
       "transitions": [
         {
           "trigger": "reviewer_unreachable",
@@ -167,7 +233,21 @@
           "target": "fix_turn",
           "when": { "review_status": "needs-fix" }
         },
+        {
+          "trigger": "review_needs_decision",
+          "target": "your_call",
+          "when": { "review_status": "needs-decision" }
+        },
         { "trigger": "review_done", "target": "done" }
+      ]
+    },
+    "your_call": {
+      "description": "Ask the user about Blocking items tagged (your call: ...): fix them or accept them.",
+      "action": "ask_user",
+      "rules_ref": "rules.md#your-call",
+      "next": "ask the user once about every YOUR_CALL item from `review check` (fix or accept), re-run `\"{cli}\" review check --pass 1 --accept \"<item>\"... <reply.md>` with the accepted ones (keeping that list for Pass 2), and re-run `next` with `--fact review_status=<SUMMARY>`",
+      "transitions": [
+        { "trigger": "user_answered", "target": "pass1_review" }
       ]
     },
     "fix_turn": {
@@ -177,7 +257,7 @@
       "route_role": "fixer",
       "verify": "writer",
       "rules_ref": "rules.md#fix-turn",
-      "next_cmd": "\"{cli}\" prompt fixer --branch \"{branch}\" --base \"{diff_base}\"{extra_prompt_flags} --findings-file <findings.md>",
+      "next_cmd": "\"{cli}\" prompt fixer --branch \"{branch}\" --base \"{diff_base}\"{extra_prompt_flags}{prompt_resume_wip_flag} --findings-file <findings.md>",
       "next": "dispatch Defect Fixer via delegate_task, verify commits and gate locally, then re-run `next` with `--fact fix_used=true --fact fix_shas=<shas>`",
       "transitions": [
         { "trigger": "fix_verified", "target": "pass2_review" },

@@ -23,12 +23,73 @@
         {
           "trigger": "interrupted_worker",
           "target": "interrupted_worker",
-          "when": { "dirty": true, "commits_ahead": { "gt": 0 } }
+          "when": { "dirty": true, "resume_wip_mode": "", "commits_ahead": { "gt": 0 } }
         },
         {
           "trigger": "dirty_tree",
           "target": "dirty_tree",
-          "when": { "dirty": true }
+          "when": { "dirty": true, "resume_wip_mode": "" }
+        },
+        {
+          "trigger": "dirty_on_base",
+          "target": "dirty_unresumable",
+          "when": { "dirty": true, "on_base_branch": true },
+          "set": {
+            "unresumable_next": "working tree is dirty on base branch `{branch}`: cannot resume WIP on the base branch; clean or commit the edits, or switch to a feature branch first"
+          }
+        },
+        {
+          "trigger": "resume_wip_fixer_no_pr",
+          "target": "dirty_unresumable",
+          "when": { "dirty": true, "resume_wip_mode": "fixer", "pr_state": "none" },
+          "set": {
+            "unresumable_next": "no Draft PR exists yet on `{branch}`, so no review fix turn is in progress; re-run with `--fact resume_wip=implementer` if an Implementer stopped, or clean the working tree"
+          }
+        },
+        {
+          "trigger": "resume_wip_implementer",
+          "target": "implement",
+          "when": { "dirty": true, "resume_wip_mode": { "in": ["auto", "implementer"] }, "pr_state": "none" }
+        },
+        {
+          "trigger": "resume_wip_fixer",
+          "target": "fix_turn",
+          "when": { "dirty": true, "resume_wip_mode": "fixer", "pr_state": "in-review" }
+        },
+        {
+          "trigger": "resume_wip_fixer_needs_fix",
+          "target": "fix_turn",
+          "when": { "dirty": true, "resume_wip_mode": "auto", "pr_state": "in-review", "triage_status": "needs-fix" }
+        },
+        {
+          "trigger": "dirty_in_review_needs_role",
+          "target": "dirty_unresumable",
+          "when": { "dirty": true, "pr_state": "in-review" },
+          "set": {
+            "unresumable_next": "PR for `{branch}` is in review (`in-review`): if a Defect Fixer stopped mid-fix, re-run with `--fact resume_wip=fixer` (or `--fact triage_status=needs-fix --fact resume_wip=true`) and pass the Pass 1 findings; otherwise clean or commit the uncommitted files before reviewing"
+          }
+        },
+        {
+          "trigger": "resume_wip_user_granted_fix",
+          "target": "user_granted_fix",
+          "when": { "dirty": true, "resume_wip_mode": { "in": ["auto", "fixer"] }, "pr_state": "gated", "pr_gate": "BLOCKED_BY_DEFECTS", "user_granted": true },
+          "set": { "PR_UPDATE_MODE": "comment_then_set", "findings_placeholder": "<findings.md>" }
+        },
+        {
+          "trigger": "dirty_blocked_needs_grant",
+          "target": "dirty_unresumable",
+          "when": { "dirty": true, "pr_state": "gated", "pr_gate": "BLOCKED_BY_DEFECTS" },
+          "set": {
+            "unresumable_next": "PR for `{branch}` is gated `BLOCKED_BY_DEFECTS`: to resume an interrupted user-granted Defect Fixer, re-run with `--fact user_granted=true --fact resume_wip=fixer`; otherwise clean or discard the uncommitted files"
+          }
+        },
+        {
+          "trigger": "dirty_unresumable",
+          "target": "dirty_unresumable",
+          "when": { "dirty": true },
+          "set": {
+            "unresumable_next": "cannot resume WIP on `{branch}` while PR state is `{pr_state}{pr_gate_note}`: clean, commit, or discard the uncommitted files before continuing"
+          }
         },
         {
           "trigger": "on_base_branch",
@@ -133,13 +194,19 @@
       "description": "Working tree or .probes/ is dirty before work starts.",
       "action": "stop",
       "terminal": true,
-      "next": "stop and list the uncommitted paths (or leftover .probes/) for the user to clean or commit; never stash, discard, or commit them"
+      "next": "stop and list the uncommitted paths (or leftover .probes/) for the user; never stash, discard, commit, or finish code inline (if interrupted WIP on `{branch}`, ask whether to dispatch a fresh Implementer with `--fact resume_wip=implementer` or `--fact resume_wip=true`, discard with explicit confirmation, or stop)"
     },
     "interrupted_worker": {
       "description": "Branch has commits ahead of base and uncommitted edits from a stopped worker.",
       "action": "stop",
       "terminal": true,
-      "next": "stop and report the uncommitted paths (and child thread if a worker stopped mid-run); never stash, discard, or commit them yourself"
+      "next": "stop and report the uncommitted paths (and child thread if a worker stopped mid-run); never stash, discard, commit, or finish code inline — ask the user whether to dispatch a fresh Implementer (`--fact resume_wip=implementer`), a fresh Defect Fixer (`--fact resume_wip=fixer`, plus `--fact user_granted=true` if after BLOCKED_BY_DEFECTS), discard WIP (with explicit confirmation), or stop"
+    },
+    "dirty_unresumable": {
+      "description": "Working tree is dirty in a state where WIP takeover cannot proceed.",
+      "action": "stop",
+      "terminal": true,
+      "next": "{unresumable_next}"
     },
     "implement": {
       "description": "Dispatch fresh Implementer via delegate_task.",
@@ -148,7 +215,7 @@
       "route_role": "implementer",
       "verify": "writer",
       "rules_ref": "rules.md#implement",
-      "next_cmd": "\"{cli}\" prompt implementer --branch \"{branch}\" --base \"{base}\"{extra_prompt_flags}",
+      "next_cmd": "\"{cli}\" prompt implementer --branch \"{branch}\" --base \"{base}\"{extra_prompt_flags}{prompt_resume_wip_flag}",
       "next": "ensure `{branch}` is checked out from `origin/{base}`, record PRE_WORK_SHA, and dispatch implementer via delegate_task using the rendered prompt",
       "transitions": [
         { "trigger": "worker_done", "target": "verify_commits" },
@@ -161,7 +228,7 @@
       "emit": {
         "HEAD": "{head_short}"
       },
-      "next_cmd": "\"{cli}\" verify commits --branch \"{branch}\" --base \"{base}\" --role implementer --since \"<PRE_WORK_SHA>\" --gate-line \"<last line>\"",
+      "next_cmd": "\"{cli}\" verify commits --branch \"{branch}\" --base \"{base}\" --role implementer{plan_flag} --since \"<PRE_WORK_SHA>\" --gate-line \"<last line>\"",
       "next": "HEAD ({head_short}) is not yet verified: run `{next_cmd}`, execute the required gate for its GATE output, and once green run `\"{cli}\" verify mark-gated --branch \"{branch}\"` before pushing or opening a PR",
       "transitions": [
         { "trigger": "gate_green", "target": "open_draft_pr", "guard": "HEAD verified" },
@@ -233,7 +300,7 @@
       "role": "fixer",
       "route_role": "fixer",
       "verify": "writer",
-      "next_cmd": "\"{cli}\" prompt fixer --branch \"{branch}\" --base \"{base}\" --findings-file <findings.md>",
+      "next_cmd": "\"{cli}\" prompt fixer --branch \"{branch}\" --base \"{base}\"{extra_prompt_flags}{prompt_resume_wip_flag} --findings-file <findings.md>",
       "next": "dispatch Defect Fixer via delegate_task with the Blocking items `review check` printed (accepted ones excluded) as <findings.md>, verify commits, push, and record `--fix-used --fix-sha <sha> --pass Fix`",
       "transitions": [
         { "trigger": "fix_verified", "target": "pass2_review" },
@@ -287,7 +354,7 @@
       "role": "fixer",
       "route_role": "fixer",
       "verify": "writer",
-      "next_cmd": "\"{cli}\" prompt fixer --branch \"{branch}\" --base \"{base}\" --findings-file {findings_placeholder}",
+      "next_cmd": "\"{cli}\" prompt fixer --branch \"{branch}\" --base \"{base}\"{extra_prompt_flags}{prompt_resume_wip_flag} --findings-file {findings_placeholder}",
       "next": "dispatch Defect Fixer via delegate_task for the user-granted Fix Turn, verify commits, push, record `--fix-sha` and `--pass`, then run Pass N+1 verifier; at Finalize PR use PR_UPDATE_MODE={PR_UPDATE_MODE} (`comment_then_set`: `gh pr comment --body-file <report.md>` then `bs review set` without `<report.md>`; `replace_placeholder`: `bs review set` with `<report.md>`)",
       "transitions": [
         { "trigger": "fix_verified", "target": "pass2_review" },

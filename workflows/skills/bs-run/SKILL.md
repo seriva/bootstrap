@@ -9,7 +9,7 @@ Invoking `/bs-run <workflow> [options]` drives any named workflow in `workflows/
 - Core: `{{BS_CONVENTIONS_CORE}}`; writer: `{{BS_CONVENTIONS_WRITER}}`; dispatch/verify: `{{BS_DISPATCH}}`; driven by `"{{BS_CLI}}" next`.
 
 ## Must not break
-1. **Follow `bs next` and its `RULE` lines strictly.** Never skip or mask quality gates, and verify every dispatched writer per **Verify** (dispatch).
+1. **Follow `bs next` and its `RULE` lines strictly.** Never write, debug, or finish dispatched task code inline; never skip or mask quality gates, and verify every dispatched writer per **Verify** (dispatch).
 2. **Never touch the user's uncommitted files** (**Clean tree** (conventions-core); a worker left them → **Interrupted worker** (dispatch)).
 3. **Only pass `--fact key=value` from explicit user answers or observed results.** Never invent approvals or gate outcomes.
 

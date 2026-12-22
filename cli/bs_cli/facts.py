@@ -56,6 +56,24 @@ def _resolve_base_ref(top: str, base: str) -> str:
     return f"origin/{base}"
 
 
+def _parse_resume_wip(extra_facts: dict[str, Any]) -> str:
+    """Validate `--fact resume_wip=...` and return '', 'auto', 'implementer', or 'fixer'."""
+    if "resume_wip" not in extra_facts:
+        return ""
+    raw = extra_facts["resume_wip"]
+    if raw in (False, "", None):
+        return ""
+    if raw is True:
+        return "auto"
+    if raw in ("implementer", "fixer"):
+        return str(raw)
+    raise BsError(
+        2,
+        f"bs next: invalid --fact resume_wip={raw!r} (expected true, false, implementer, or fixer)",
+        "pass --fact resume_wip=true, --fact resume_wip=implementer, or --fact resume_wip=fixer",
+    )
+
+
 def _git_facts(top: str, opts: dict[str, Any], facts: dict[str, Any]) -> None:
     """`git`: branch, base, dirty tree, commits ahead, and whether HEAD passed a recorded gate."""
     current = run_git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=top).stdout.strip()
@@ -68,6 +86,7 @@ def _git_facts(top: str, opts: dict[str, Any], facts: dict[str, Any]) -> None:
     dirty = bool(run_git(["status", "--porcelain"], cwd=top).stdout.strip()) or os.path.lexists(
         os.path.join(top, ".probes")
     )
+    resume_wip_mode = _parse_resume_wip(opts.get("extra_facts", {}))
     base_ref = _resolve_base_ref(top, base)
     diff_base = since or base_ref
     ahead = _commits_ahead(top, since or base, branch)
@@ -89,6 +108,8 @@ def _git_facts(top: str, opts: dict[str, Any], facts: dict[str, Any]) -> None:
             "on_base_branch": bool(branch == base),
             "since": since,
             "dirty": dirty,
+            "resume_wip_mode": resume_wip_mode,
+            "prompt_resume_wip_flag": " --resume-wip" if (dirty and resume_wip_mode) else "",
             "commits_ahead": ahead,
             "head_full": head_full,
             "head_short": head_full[:7],
@@ -113,9 +134,10 @@ def _split_pr_state(raw_state: str) -> tuple[str, str]:
 
 def _pr_facts(top: str, opts: dict[str, Any], facts: dict[str, Any]) -> None:
     """`pr` (needs `git`): PR state, gate, and review passes from the branch's PR body."""
-    if facts.get("dirty"):
+    if facts.get("dirty") and not facts.get("resume_wip_mode"):
         facts["pr_state"] = "none"
         facts["pr_gate"] = ""
+        facts["pr_gate_note"] = ""
         facts["pending_user_fix_verify"] = False
         facts["pr_update_mode"] = "replace_placeholder"
         return
@@ -146,6 +168,7 @@ def _pr_facts(top: str, opts: dict[str, Any], facts: dict[str, Any]) -> None:
         {
             "pr_state": pr_state,
             "pr_gate": pr_gate,
+            "pr_gate_note": f":{pr_gate}" if pr_gate else "",
             "passes_str": ", ".join(passes) if passes else "Pass 1",
             "fix_shas": ",".join(fix_shas_list) if fix_shas_list else "none",
             "pass_num": max(
@@ -261,9 +284,13 @@ def _plan_state(top: str, opts: dict[str, Any]) -> dict[str, Any]:
     dirty = bool(run_git(["status", "--porcelain"], cwd=top).stdout.strip()) or os.path.lexists(
         os.path.join(top, ".probes")
     )
+    resume_wip_mode = _parse_resume_wip(opts.get("extra_facts", {}))
+    resume_wip_val = "true" if resume_wip_mode == "auto" else resume_wip_mode
     facts: dict[str, Any] = {
         "cli": cli,
         "dirty": dirty,
+        "resume_wip_mode": resume_wip_mode,
+        "exec_resume_wip_flag": f" --fact resume_wip={resume_wip_val}" if (dirty and resume_wip_val) else "",
         "plan_missing": False,
         "active_plan_count": 0,
         "active_plans": "",
@@ -292,7 +319,7 @@ def _plan_state(top: str, opts: dict[str, Any]) -> dict[str, Any]:
         "drift_note": "",
         "final_pr_state": "none",
     }
-    if dirty:
+    if dirty and not resume_wip_mode:
         return facts
 
     plan = opts.get("plan", "")
@@ -357,8 +384,8 @@ def _plan_state(top: str, opts: dict[str, Any]) -> dict[str, Any]:
     task_blocked_reason = str(ckpt.get("blocked_reason") or "BLOCKED_BY_DEFECTS") if task_blocked else ""
 
     task_since = reviewed_head if unreviewed else head_full
-    if unreviewed:
-        resumed = _task_checked_since(top, info["plan"], reviewed_head)
+    if unreviewed or (dirty and not info["task_id"]):
+        resumed = _task_checked_since(top, info["plan"], task_since)
         if resumed:
             task_id, task_title, task_line = resumed["id"], resumed["title"], resumed["line"]
         elif info["task_id"]:

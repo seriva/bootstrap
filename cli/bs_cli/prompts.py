@@ -32,6 +32,7 @@ Usage: bs prompt <role> [options]
   --accept <item>          Repeatable item the user accepted (added to those in the PR state)
   --var <key=value>        Repeatable custom field line included in rendered prompt
   --no-pr-state            Do not query `gh` for PR triage state in verifier prompt
+  --resume-wip             Authorize writer (implementer/fixer) to take over uncommitted WIP
   --host <provider>        Host provider (agy|claude|codex|pi) to resolve skill paths
   --probe-skill <path>     Explicit path to bs-probe SKILL.md
 On a non-zero exit, the last stderr line is "next: <action>" for the caller."""
@@ -131,6 +132,14 @@ def build_prompt(role: str, opts: dict[str, Any]) -> str:
     task = opts.get("task", "")
     extra = _read_optional_file(opts.get("extra_file", ""), "--extra-file")
     findings = _read_optional_file(opts.get("findings_file", ""), "--findings-file")
+    resume_wip = bool(opts.get("resume_wip"))
+    if resume_wip and role in ("reviewer", "verifier"):
+        raise BsError(2, f"bs prompt {role}: --resume-wip is only valid for writer roles", _PROMPT_NEXT)
+
+    wip_line = (
+        f"- `WIP_TAKEOVER`: `true` — the user approved continuing uncommitted edits on `{branch}` from an interrupted "
+        "worker; inspect `git status` and `git diff`, strip any debug leftovers, finish the work, run the gate, and commit."
+    )
 
     if role == "implementer":
         if not branch or not base:
@@ -153,6 +162,8 @@ def build_prompt(role: str, opts: dict[str, Any]) -> str:
         ]
         if plan:
             lines.append(f"- `PLAN_FILE`: `{plan}`")
+        if resume_wip:
+            lines.append(wip_line)
         lines.extend(
             [
                 f"- Work: {work}",
@@ -208,6 +219,8 @@ def build_prompt(role: str, opts: dict[str, Any]) -> str:
             lines.append(f"- `PLAN_FILE`: `{plan}`")
             if task_id:
                 lines.append(f"- Work: {_plan_task_label(repo, plan, task_id)}")
+        if resume_wip:
+            lines.append(wip_line)
         lines.extend(
             [
                 f"- Findings to fix:\n{findings_block}",
@@ -279,7 +292,7 @@ def cmd_prompt(args: list[str], json_mode: bool = False) -> int:
 
     role = args[0]
     rest = args[1:]
-    opts: dict[str, Any] = {"accepted": [], "vars": {}, "no_pr_state": False}
+    opts: dict[str, Any] = {"accepted": [], "vars": {}, "no_pr_state": False, "resume_wip": False}
     val_flags = {
         "--repo": "repo",
         "--branch": "branch",
@@ -304,6 +317,7 @@ def cmd_prompt(args: list[str], json_mode: bool = False) -> int:
     parser.add_argument("--accept", dest="accepted", action="append", default=[])
     parser.add_argument("--var", dest="vars", action="append", default=[])
     parser.add_argument("--no-pr-state", action="store_true")
+    parser.add_argument("--resume-wip", action="store_true")
     parsed, _ = parser.parse(rest)
     opts.update({k: v for k, v in vars(parsed).items() if k in val_flags.values() and v is not None})
     if any(not p.isdigit() or int(p) <= 0 for p in parsed.pass_num):
@@ -319,6 +333,7 @@ def cmd_prompt(args: list[str], json_mode: bool = False) -> int:
             parser.error("")
         opts["vars"][k.strip()] = v
     opts["no_pr_state"] = parsed.no_pr_state
+    opts["resume_wip"] = parsed.resume_wip
 
     text = build_prompt(role, opts)
     if json_mode:

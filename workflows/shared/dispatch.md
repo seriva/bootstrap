@@ -3,8 +3,8 @@
 Orchestrator rules for T3 Code worker dispatch and post-worker verification (`/bs-run`, `/bs-review`). Core conventions: `{{BS_CONVENTIONS_CORE}}`; writer rules: `{{BS_CONVENTIONS_WRITER}}`.
 
 ## Dispatch
-Orchestrated workflows (`/bs-run`, `/bs-review` with `delegate_task`) run every worker role in a fresh **T3 Code child thread (`delegate_task`)** with no chat history, never a native harness subagent. The invoking thread orchestrates every role and waits for each.
-- **Prompts**: generate with `"{{BS_CLI}}" prompt ...` (`NEXT_CMD`); `--extra-file` may pass risks to probe and review questions, never conclusions, suspected verdicts, or implementation summaries.
+Orchestrated workflows (`/bs-run`, `/bs-review` with `delegate_task`) run every worker role in a fresh **T3 Code child thread (`delegate_task`)** with no chat history, never a native harness subagent. The invoking thread orchestrates every role and waits for each; it never writes, debugs, or finishes task or fix code inline (only mechanical commits like follow-ups or plan headers).
+- **Prompts**: generate with `"{{BS_CLI}}" prompt ...` (`NEXT_CMD`); `--extra-file` may pass risks to probe, review questions, or an explicit user decision, never conclusions, suspected verdicts, or implementation summaries.
 
 ### Providers, Models & Routing
 Providers: `claude`, `agy`, `codex`, `pi`, or `host` (= `HOST_PROVIDER`).
@@ -42,7 +42,7 @@ Providers: `claude`, `agy`, `codex`, `pi`, or `host` (= `HOST_PROVIDER`).
    - Check the tree: HEAD must still be `$WORKING_BRANCH`, `git status --porcelain` clean, and `.probes/` absent (`[ ! -e .probes ]`; standalone `/bs-review` uses `tree hash` instead).
    - Verify the expected reply sections are present (`review check` checks this too).
 5. **On a mismatch or a red gate**: Implementation → stop and report; Review → re-dispatch once, then `PENDING_REVIEW`.
-6. **Interrupted worker**: a delegated writer stopped before its final reply leaving uncommitted changes:
-   - Never edit, stage, stash, discard, or commit its uncommitted work yourself.
-   - Record `git log --oneline "origin/$BASE_BRANCH"..HEAD` and `git status --porcelain`, report the state (and child thread) to the user, and stop.
-7. **Implementer stopped for a user decision** (e.g. a plan's "stop and report" condition): ask the user. To apply their answer: edit on `$WORKING_BRANCH`, **Safe commit** (conventions-writer) it, run the required gate yourself, and mark gated (`verify mark-gated`) before continuing.
+6. **Interrupted worker**: a delegated writer stopped before its final reply leaving uncommitted changes (or `bs next` stopped on a dirty tree):
+   - Never edit, stage, stash, discard, or commit its uncommitted work yourself, and never offer to finish the task inline.
+   - Record `git log --oneline "origin/$BASE_BRANCH"..HEAD` and `git status --porcelain`, report the state (and child thread, if any) to the user, and offer three options: (1) keep WIP and dispatch a fresh worker (`--fact resume_wip=true`, or `resume_wip=implementer` / `resume_wip=fixer` when commits already exist — plus `--fact user_granted=true` after `BLOCKED_BY_DEFECTS`), (2) discard WIP (with explicit user confirmation) and start fresh, or (3) stop and leave as-is.
+7. **Implementer stopped for a user decision** (e.g. a plan's "stop and report" condition): ask the user, then dispatch a fresh `Implementer` via `"{{BS_CLI}}" prompt implementer` with their answer in `--extra-file` (add `--resume-wip` if uncommitted WIP was kept; dispatch this directly if the earlier worker already committed partial work before stopping), run **Verify** (dispatch), and continue with `bs next`.

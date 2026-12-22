@@ -11,11 +11,11 @@ from bs_cli.util import BsError, BsParser, print_json, repo_root
 
 _PR_BODY_USAGE = """\
 Usage: bs pr body --summary-file <file> (--plan <plan> | --task "<task>")
-                  [--implementer-reply <file>] [--gate "<command: result>"]...
-Prints the Draft PR body: ## Summary (the file, verbatim), ## Completed Tasks (the plan's task lines,
+                  [--implementer-reply <file>] [--gate "<command: result>"]... [--final]
+Prints the PR body: ## Summary (the file, verbatim), ## Completed Tasks (the plan's task lines,
 or the standalone task), ## Quality Gates (the reply's gate line plus each --gate), ## Implementation
-Notes (the reply's ### Deviations, ### Tests Changed, and ### Gate Changes, verbatim, when any), and the
-review placeholder that `bs review set` replaces.
+Notes (the reply's ### Deviations, ### Tests Changed, and ### Gate Changes, verbatim, when any), and
+unless --final is set, the review placeholder that `bs review set` replaces.
 Exit: 0 ok, 2 usage, missing file, or plan without task lines.
 On a non-zero exit, the last stderr line is "next: <action>" for the caller."""
 
@@ -29,6 +29,10 @@ def plan_task_lines(top: str, plan: str) -> list[str]:
     """First line of every `- [ ] Task` / `- [x] Task` item under `## Implementation Tasks`."""
     rel = plan[2:] if plan.startswith("./") else plan
     path = os.path.join(top, rel)
+    if not os.path.isfile(path) and rel.startswith("plans/") and not rel.startswith("plans/archive/"):
+        archived = os.path.join(top, "plans", "archive", os.path.basename(rel))
+        if os.path.isfile(archived):
+            path = archived
     if not os.path.isfile(path):
         raise BsError(2, f"bs pr body: no such plan file: {plan}", _PR_BODY_NEXT)
     return [f"- [{'x' if t['checked'] else ' '}] {t['line']}" for t in parse_plan_tasks(path)]
@@ -59,6 +63,7 @@ def render_body(
     tasks: list[str],
     gates: list[str],
     reply: str = "",
+    final: bool = False,
 ) -> str:
     out = ["## Summary", "", summary.strip(), "", "## Completed Tasks", "", *tasks, ""]
 
@@ -81,7 +86,8 @@ def render_body(
             for name, text in notes:
                 out += [f"### {name}", "", text, ""]
 
-    out += [f"## Review Status: {PLACEHOLDER}", ""]
+    if not final:
+        out += [f"## Review Status: {PLACEHOLDER}", ""]
     return "\n".join(out)
 
 
@@ -90,6 +96,7 @@ def cmd_pr_body(args: list[str], json_mode: bool = False) -> int:
     for flag in ("--summary-file", "--plan", "--task", "--implementer-reply"):
         parser.add_argument(flag, default="")
     parser.add_argument("--gate", dest="gates", action="append", default=[])
+    parser.add_argument("--final", action="store_true")
     opts, _ = parser.parse(args)
 
     plan, task = opts.plan, opts.task
@@ -108,7 +115,7 @@ def cmd_pr_body(args: list[str], json_mode: bool = False) -> int:
         tasks = [f"- [x] {task.strip()}"]
     reply = _read(opts.implementer_reply, "--implementer-reply") if opts.implementer_reply else ""
 
-    body = render_body(summary, tasks, opts.gates, reply)
+    body = render_body(summary, tasks, opts.gates, reply, final=opts.final)
     if json_mode:
         print_json({"body": body})
     else:

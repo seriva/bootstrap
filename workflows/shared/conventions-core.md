@@ -25,7 +25,7 @@ For every role brief (`Implementer`, `Defect Fixer`, `Code Reviewer (Pass 1)`, `
 - Put your entire reply in one final message.
 - **Never end your turn while a command is still running** (gates, `bs commit`, tests, installs, probes): T3 Code treats turn-end as completion and drops your final reply. Never wait via `t3_background_wait` or a later notification; if your tool backgrounds a command, stay in-turn until it exits.
 - **Writers** (`Implementer`, `Defect Fixer`):
-  - **Start check**: HEAD is `$WORKING_BRANCH` and the tree is a **Clean tree**, else stop and report. Install dependencies per **Dependencies** if needed.
+  - **Start check**: HEAD is `$WORKING_BRANCH` and the tree is a **Clean tree** (unless your prompt sets `WIP_TAKEOVER: true`), else stop and report. Install dependencies per **Dependencies** if needed.
   - Never push, amend, or rebase; the orchestrator pushes after verifying.
   - Never edit `plans/follow-ups.md`: defects in other mechanisms go under `### Side Sightings` (**Side sightings**).
 - **Reviewers** (`Code Reviewer (Pass 1)`, `Code Reviewer (Pass 2)`): never modify tracked or pre-existing dirty files, never commit, and never run the full **Test** command (the orchestrator's **Verify** (dispatch) and CI gate it).

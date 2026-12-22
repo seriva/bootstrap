@@ -142,7 +142,7 @@ Creates or checks out `feat/<plan-slug>`, runs each unchecked task in its own fr
 ```
 The final PR into `main` is always left for you to review and merge; the run ends by reporting its URL and CI result. Existing plans that contain `### Phase` headings keep working as flat task lists.
 
-If your working tree is dirty, `/bs-run exec` stops and lists the files instead of touching them. It halts immediately if any task ends blocked by unresolved bugs or an unreachable reviewer, or if the final gate or CI fails. Re-running `/bs-run exec` never skips an unreviewed commit: it resumes review on an interrupted task, stays blocked until a fix is committed, and advances to the next unchecked task only after review passes.
+If your working tree is dirty, `/bs-run exec` stops and lists the files instead of touching them. If a worker stopped mid-task and left uncommitted edits on the branch, re-run with `--fact resume_wip=true` (or `--fact resume_wip=implementer` / `--fact resume_wip=fixer` when commits already exist) to hand them to a fresh worker, or discard them yourself. It halts immediately if any task ends blocked by unresolved bugs or an unreachable reviewer, or if the final gate or CI fails. Re-running `/bs-run exec` never skips an unreviewed commit: it resumes review on an interrupted task, stays blocked until a fix is committed, and advances to the next unchecked task only after review passes.
 
 ### 3. Deliver a standalone task with `/bs-run pr` or `/bs-run local`
 Runs inside **T3 Code** using separate fresh-context workers so the reviewer never shares the implementer's context:

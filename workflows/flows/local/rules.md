@@ -19,9 +19,12 @@ Judgement and orchestration rules for the `local` workflow (`workflows/flows/loc
 ## pass1-review
 
 - Dispatch fresh Code Reviewer via delegate_task using NEXT_CMD (appending implementer Side Sightings/Unconfirmed/Deviations verbatim as leads).
-- Run `{cli} review check --pass 1 <reply.md>` (even on LGTM). Never reclassify a finding yourself: `review check` decides.
-- `SUMMARY=needs-decision` -> ask the user once about every `YOUR_CALL` item (fix or accept), re-run `{cli} review check --pass 1 --accept "<item>"... <reply.md>` with the accepted ones, and keep that list for Pass 2.
-- Re-run `next` with `--fact review_status=<SUMMARY>` (`clean` or `needs-fix`); the fixer gets the `BLOCKING` and unaccepted `YOUR_CALL` items.
+- Run `{cli} review check --pass 1 <reply.md>` (even on LGTM) and re-run `next` with `--fact review_status=<SUMMARY>`. Never reclassify a finding yourself: `review check` decides.
+
+## your-call
+
+- Ask the user once, in one message, about every `YOUR_CALL` item: fix it, or accept it.
+- Re-run `{cli} review check --pass 1 --accept "<item>"... <reply.md>` with the accepted ones (keeping that list for Pass 2), then re-run `next` with `--fact review_status=<SUMMARY>` (`clean` or `needs-fix`; the fixer gets the `BLOCKING` and unaccepted `YOUR_CALL` items).
 
 ## fix-turn
 

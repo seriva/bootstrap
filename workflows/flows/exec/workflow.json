@@ -24,9 +24,9 @@
         {
           "trigger": "dirty_tree",
           "target": "plan_blocked",
-          "when": { "dirty": true },
+          "when": { "dirty": true, "resume_wip_mode": "" },
           "set": {
-            "blocked_next": "working tree is dirty (or .probes/ exists): stop and list the paths without touching them"
+            "blocked_next": "working tree is dirty (or .probes/ exists): stop and list the paths without touching them; never finish task code inline (if interrupted WIP on the plan branch, ask the user whether to keep WIP and dispatch a fresh worker with `--fact resume_wip=true` — or `resume_wip=implementer` / `resume_wip=fixer` if commits already exist — discard WIP with explicit confirmation, or stop)"
           }
         },
         {
@@ -53,6 +53,14 @@
           "when": { "plan_state": "closed" },
           "set": {
             "closed_next": "plan {plan_file} is already completed/closed; report and stop"
+          }
+        },
+        {
+          "trigger": "dirty_off_plan_branch",
+          "target": "plan_blocked",
+          "when": { "dirty": true, "on_plan_branch": false },
+          "set": {
+            "blocked_next": "working tree is dirty while not on `{plan_branch}`: cannot resume WIP off the plan branch; clean the working tree or switch to `{plan_branch}` first"
           }
         },
         {
@@ -108,6 +116,15 @@
           }
         },
         {
+          "trigger": "resume_dirty_wip",
+          "target": "run_task",
+          "when": { "dirty": true },
+          "set": {
+            "RESUME": "true",
+            "task_next": "resume interrupted WIP for `{task_line}` on `{plan_branch}` (since `{task_since_short}`) by dispatching a fresh worker via `/bs-run local` (NEXT_CMD)"
+          }
+        },
+        {
           "trigger": "task_blocked",
           "target": "plan_blocked",
           "when": { "task_blocked": true },
@@ -144,7 +161,7 @@
       "description": "Execute `/bs-run local` for the next unchecked task (or resume an unreviewed task) on the plan branch.",
       "action": "run_workflow",
       "rules_ref": "rules.md#run-task",
-      "next_cmd": "\"{cli}\" next --workflow local --branch \"{plan_branch}\" --base \"{base_or_main}\" --plan \"{plan_file}\"{task_id_flag} --since \"{task_since}\"",
+      "next_cmd": "\"{cli}\" next --workflow local --branch \"{plan_branch}\" --base \"{base_or_main}\" --plan \"{plan_file}\"{task_id_flag} --since \"{task_since}\"{exec_resume_wip_flag}",
       "next": "{task_next}",
       "transitions": [
         { "trigger": "task_finished", "target": "check_plan_state" }
@@ -154,7 +171,8 @@
       "description": "Sync base branch, run full gate, mark plan completed/archive, push, open final PR, wait CI.",
       "action": "run_command",
       "rules_ref": "rules.md#finalize-plan",
-      "next": "all tasks checked ({checked}/{total}): checkout & pull `{plan_branch}`, merge `origin/{base_or_main}`, run Full gate, mark plan Completed (archive if continuous), commit via `bs commit`, push, open final PR (`<=72` chars), and wait for `bs pr ci`",
+      "next_cmd": "\"{cli}\" pr body --final --summary-file <summary.md> --plan \"{plan_file}\" --gate \"<command>: exit 0 (<secs> s)\"",
+      "next": "all tasks checked ({checked}/{total}): checkout & pull `{plan_branch}`, merge `origin/{base_or_main}`, run Full gate, mark plan Completed (archive if continuous), commit via `bs commit`, push, build the PR body via `{next_cmd}`, open final PR (`<=72` chars), and wait for `bs pr ci`",
       "transitions": [
         { "trigger": "final_pr_ready", "target": "final_pr_open" },
         { "trigger": "final_blocked", "target": "plan_blocked" }

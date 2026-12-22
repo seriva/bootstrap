@@ -759,6 +759,12 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.assertEqual(r3["VERIFY"], "readonly")
         self.assertEqual(r3["PROVIDER"], "agy")
 
+        # review_status=needs-decision -> your_call (ask_user, never re-dispatches pass1_review)
+        r3b = json.loads(self._bs("--json", "next", "--workflow", "local", "--base", "main", "--host", "claude", "--reachable", "claude", "--fact", "review_status=needs-decision").stdout)
+        self.assertEqual((r3b["STATE"], r3b["ACTION"]), ("your_call", "ask_user"))
+        self.assertIn("--accept", r3b["next"])
+        self.assertTrue(any("YOUR_CALL" in rule for rule in r3b["RULES"]))
+
         # review_status=needs-fix -> fix_turn (writer)
         r4 = json.loads(self._bs("--json", "next", "--workflow", "local", "--base", "main", "--host", "claude", "--reachable", "claude", "--fact", "review_status=needs-fix").stdout)
         self.assertEqual(r4["STATE"], "fix_turn")
@@ -860,6 +866,23 @@ class WorkflowEngineAndPromptTests(BsTestCase):
             self.assertNotIn(absent, body)
         self.assertIn("- [x] Full gate: exit 0 @ abc1234 (9s)\n- [x] `make lint`: exit 0 (2 s)\n", body)
         self.assertIn("### Deviations\n\n- Guard moved into a helper.", body)
+
+        # --final omits the draft Review Status placeholder and still finds continuous plans moved to plans/archive/.
+        os.makedirs(os.path.join(self.repo, "plans", "archive"), exist_ok=True)
+        os.replace(
+            os.path.join(self.repo, "plans", "gamma-plan.md"),
+            os.path.join(self.repo, "plans", "archive", "gamma-plan.md"),
+        )
+        fres = self._bs(
+            "pr", "body", "--final", "--summary-file", summary, "--plan", "plans/gamma-plan.md",
+            "--gate", "`make test`: exit 0 (5 s)",
+        )
+        self.assertEqual(fres.returncode, 0, fres.stderr)
+        fheads = [ln for ln in fres.stdout.splitlines() if ln.startswith("## ")]
+        self.assertEqual(fheads, ["## Summary", "## Completed Tasks", "## Quality Gates"])
+        self.assertNotIn("Review Status", fres.stdout)
+        self.assertIn("- [x] Task 2.1: polish parser", fres.stdout)
+        self.assertIn("- [x] `make test`: exit 0 (5 s)", fres.stdout)
 
         # Usage errors end in a next: line
         empty_plan = os.path.join(self.repo, "plans", "empty-plan.md")
@@ -1222,6 +1245,7 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.assertEqual(self._bs("verify", "mark-reviewed", "--branch", "feat/beta").returncode, 0)
         e3 = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
         self.assertEqual(e3["STATE"], "finalize_plan")
+        self.assertIn('pr body --final --summary-file <summary.md> --plan "plans/beta-plan.md"', e3["NEXT_CMD"])
 
         # Merging origin/main during finalize_plan must stay in finalize_plan (never send main's changes into task review).
         self._git("checkout", "-q", "main")
@@ -1330,6 +1354,252 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.assertEqual(json.loads(nr_bs("--json", "next", "--workflow", "local", "--base", "main", "--fact", "pass2_status=clean").stdout)["STATE"], "done")
         self.assertEqual(json.loads(nr_bs("--json", "next", "--workflow", "local", "--base", "main", "--fact", f"since={c1}").stdout)["STATE"], "implement")
         self.assertFalse(os.path.exists(gh_calls), "no-remote local workflow must never call gh")
+
+    def test_resume_wip_takeover_in_exec_local_pr_and_prompts(self) -> None:
+        self._init_bare_origin()
+        os.makedirs(os.path.join(self.repo, "plans"), exist_ok=True)
+        plan_rel = "plans/wip-plan.md"
+        plan_file = os.path.join(self.repo, plan_rel)
+        with open(plan_file, "w", encoding="utf-8") as f:
+            f.write(
+                "# WIP\n\n**Status:** Draft\n**Base branch:** main\n\n"
+                "## Implementation Tasks\n\n- [ ] Task 1: first\n- [ ] Task 2: second\n"
+            )
+        self._git("add", plan_rel)
+        self._git("commit", "-q", "-m", "docs: add wip plan")
+        self._git("push", "-q", "origin", "main")
+
+        # Prompts: --resume-wip authorizes writers only and is rejected for read-only roles.
+        findings = os.path.join(self.tmp, "wip-findings.md")
+        with open(findings, "w", encoding="utf-8") as f:
+            f.write("- Fix crash\n")
+        p_imp = self._bs("prompt", "implementer", "--branch", "feat/wip", "--base", "main", "--task", "Finish WIP", "--resume-wip")
+        self.assertEqual(p_imp.returncode, 0, p_imp.stderr)
+        self.assertIn("`WIP_TAKEOVER`: `true`", p_imp.stdout)
+        p_fix = self._bs("prompt", "fixer", "--branch", "feat/wip", "--base", "main", "--findings-file", findings, "--resume-wip")
+        self.assertEqual(p_fix.returncode, 0, p_fix.stderr)
+        self.assertIn("`WIP_TAKEOVER`: `true`", p_fix.stdout)
+        for ro_args in (
+            ("prompt", "reviewer", "--base", "main", "--resume-wip"),
+            ("prompt", "verifier", "--branch", "feat/wip", "--base", "main", "--no-pr-state", "--resume-wip"),
+        ):
+            r_ro = self._bs(*ro_args)
+            self.assertEqual(r_ro.returncode, 2, ro_args)
+            self.assertIn("next:", r_ro.stderr)
+
+        # Invalid --fact resume_wip values fail fast with exit 2 and next:
+        bad_rw = self._bs("next", "--workflow", "local", "--base", "main", "--fact", "resume_wip=bogus")
+        self.assertEqual(bad_rw.returncode, 2)
+        self.assertIn("next:", bad_rw.stderr)
+
+        # Dirty tree while still on base branch cannot resume WIP in exec or local (non-looping error).
+        wip_file = os.path.join(self.repo, "wip.py")
+        with open(wip_file, "w", encoding="utf-8") as f:
+            f.write("wip = 1\n")
+        self.assertEqual(json.loads(self._bs("--json", "next", "--workflow", "exec", "--fact", "resume_wip=true").stdout)["STATE"], "plan_blocked")
+        l_base = json.loads(self._bs("--json", "next", "--workflow", "local", "--base", "main", "--fact", "resume_wip=true").stdout)
+        self.assertEqual(l_base["STATE"], "dirty_unresumable")
+        self.assertNotIn("--fact resume_wip=true", l_base["next"])
+        os.unlink(wip_file)
+
+        # Create plan branch and finish Task 1 cleanly.
+        self.assertEqual(self._bs("plan", "branch", plan_rel).returncode, 0)
+        with open(plan_file, "w", encoding="utf-8") as f:
+            f.write(
+                "# WIP\n\n**Status:** In Progress\n**Base branch:** main\n\n"
+                "## Implementation Tasks\n\n- [x] Task 1: first\n- [ ] Task 2: second\n"
+            )
+        self._git("add", plan_rel)
+        self._git("commit", "-q", "-m", "feat(wip): first (Task 1)")
+        self.assertEqual(self._bs("verify", "mark-reviewed", "--branch", "feat/wip").returncode, 0)
+        since2 = self._git("rev-parse", "HEAD")
+
+        # Interrupted worker leaves dirty Task 2 WIP on feat/wip (0 commits since Task 1).
+        with open(wip_file, "w", encoding="utf-8") as f:
+            f.write("task2 = 1\n")
+        e_blk = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
+        self.assertEqual(e_blk["STATE"], "plan_blocked")
+        self.assertIn("--fact resume_wip=true", e_blk["next"])
+
+        e_wip = json.loads(self._bs("--json", "next", "--workflow", "exec", "--fact", "resume_wip=true").stdout)
+        self.assertEqual(e_wip["STATE"], "run_task")
+        self.assertEqual(e_wip["RESUME"], "true")
+        self.assertEqual(e_wip["TASK_ID"], "2")
+        self.assertIn(f'--since "{since2}" --fact resume_wip=true', e_wip["NEXT_CMD"])
+
+        # exec forwards explicit role values (e.g. resume_wip=fixer) into local's NEXT_CMD.
+        e_wip_fix = json.loads(self._bs("--json", "next", "--workflow", "exec", "--fact", "resume_wip=fixer").stdout)
+        self.assertEqual(e_wip_fix["STATE"], "run_task")
+        self.assertIn(f'--since "{since2}" --fact resume_wip=fixer', e_wip_fix["NEXT_CMD"])
+
+        # Interrupted worker checked off the final task in the working tree without committing -> still run_task, not finalize_plan.
+        with open(plan_file, "w", encoding="utf-8") as f:
+            f.write(
+                "# WIP\n\n**Status:** In Progress\n**Base branch:** main\n\n"
+                "## Implementation Tasks\n\n- [x] Task 1: first\n- [x] Task 2: second\n"
+            )
+        e_fin_wip = json.loads(self._bs("--json", "next", "--workflow", "exec", "--fact", "resume_wip=true").stdout)
+        self.assertEqual(e_fin_wip["STATE"], "run_task")
+        self.assertEqual(e_fin_wip["TASK_ID"], "2")
+        self.assertIn("--fact resume_wip=true", e_fin_wip["NEXT_CMD"])
+
+        # local with 0 commits ahead of since2: resume_wip=true unambiguously picks implement; resume_wip=fixer stops cleanly.
+        l_imp = json.loads(
+            self._bs(
+                "--json", "next", "--workflow", "local", "--branch", "feat/wip", "--base", "main",
+                "--plan", plan_rel, "--task-id", "2", "--since", since2,
+                "--host", "claude", "--reachable", "claude", "--fact", "resume_wip=true",
+            ).stdout
+        )
+        self.assertEqual(l_imp["STATE"], "implement")
+        self.assertIn("--resume-wip", l_imp["NEXT_CMD"])
+
+        l_fix_noc = json.loads(
+            self._bs(
+                "--json", "next", "--workflow", "local", "--branch", "feat/wip", "--base", "main",
+                "--plan", plan_rel, "--task-id", "2", "--since", since2,
+                "--host", "claude", "--reachable", "claude", "--fact", "resume_wip=fixer",
+            ).stdout
+        )
+        self.assertEqual(l_fix_noc["STATE"], "dirty_unresumable")
+        self.assertIn("--fact resume_wip=implementer", l_fix_noc["next"])
+
+        # local with >0 unverified commits ahead + dirty edit: resume_wip=true asks which writer stopped instead of guessing implementer.
+        l_ambig = json.loads(
+            self._bs(
+                "--json", "next", "--workflow", "local", "--branch", "feat/wip", "--base", "main",
+                "--host", "claude", "--reachable", "claude", "--fact", "resume_wip=true",
+            ).stdout
+        )
+        self.assertEqual((l_ambig["STATE"], l_ambig["ACTION"]), ("ask_resume_role", "ask_user"))
+        self.assertIn("--fact resume_wip=implementer", l_ambig["next"])
+        self.assertIn("--fact resume_wip=fixer", l_ambig["next"])
+
+        # Explicit role disambiguates directly to implement or fix_turn.
+        l_exp_imp = json.loads(
+            self._bs(
+                "--json", "next", "--workflow", "local", "--branch", "feat/wip", "--base", "main",
+                "--host", "claude", "--reachable", "claude", "--fact", "resume_wip=implementer",
+            ).stdout
+        )
+        self.assertEqual(l_exp_imp["STATE"], "implement")
+        self.assertIn("--resume-wip", l_exp_imp["NEXT_CMD"])
+
+        l_exp_fix = json.loads(
+            self._bs(
+                "--json", "next", "--workflow", "local", "--branch", "feat/wip", "--base", "main",
+                "--plan", plan_rel, "--task-id", "2",
+                "--host", "claude", "--reachable", "claude", "--fact", "resume_wip=fixer",
+            ).stdout
+        )
+        self.assertEqual(l_exp_fix["STATE"], "fix_turn")
+        self.assertIn("--resume-wip", l_exp_fix["NEXT_CMD"])
+
+        # When HEAD is already gated (implementer finished, Pass 1 ran), resume_wip=true unambiguously picks fix_turn.
+        os.unlink(wip_file)
+        self._git("checkout", "-q", "HEAD", "--", plan_rel)
+        self.assertEqual(self._bs("verify", "mark-gated", "--branch", "feat/wip").returncode, 0)
+        with open(wip_file, "w", encoding="utf-8") as f:
+            f.write("fixer_wip = 1\n")
+        l_gated_fix = json.loads(
+            self._bs(
+                "--json", "next", "--workflow", "local", "--branch", "feat/wip", "--base", "main",
+                "--host", "claude", "--reachable", "claude", "--fact", "resume_wip=true",
+            ).stdout
+        )
+        self.assertEqual(l_gated_fix["STATE"], "fix_turn")
+        self.assertIn("--resume-wip", l_gated_fix["NEXT_CMD"])
+
+        # pr: pr_state=none -> implement (and resume_wip=fixer stops cleanly).
+        pr_imp = json.loads(
+            self._bs(
+                "--json", "next", "--workflow", "pr", "--branch", "feat/wip", "--base", "main",
+                "--plan", plan_rel, "--task-id", "2",
+                "--host", "claude", "--reachable", "claude", "--fact", "resume_wip=true",
+            ).stdout
+        )
+        self.assertEqual(pr_imp["STATE"], "implement")
+        self.assertIn("--resume-wip", pr_imp["NEXT_CMD"])
+
+        pr_fix_nopr = json.loads(
+            self._bs(
+                "--json", "next", "--workflow", "pr", "--branch", "feat/wip", "--base", "main",
+                "--host", "claude", "--reachable", "claude", "--fact", "resume_wip=fixer",
+            ).stdout
+        )
+        self.assertEqual(pr_fix_nopr["STATE"], "dirty_unresumable")
+        self.assertIn("--fact resume_wip=implementer", pr_fix_nopr["next"])
+
+        # pr: in-review with resume_wip=true alone does NOT loop back to interrupted_worker; it tells the caller what's missing.
+        ph = "*Automated AI review & fix cycle in progress...*"
+        self._write_pr("OPEN", True, f"## Review Status: {ph}")
+        pr_inrev_auto = json.loads(
+            self._bs(
+                "--json", "next", "--workflow", "pr", "--branch", "feat/wip", "--base", "main",
+                "--host", "claude", "--reachable", "claude", "--fact", "resume_wip=true",
+            ).stdout
+        )
+        self.assertEqual(pr_inrev_auto["STATE"], "dirty_unresumable")
+        self.assertIn("--fact resume_wip=fixer", pr_inrev_auto["next"])
+        self.assertIn("--fact triage_status=needs-fix", pr_inrev_auto["next"])
+
+        # pr: in-review with resume_wip=fixer (or triage_status=needs-fix + resume_wip=true) routes to fix_turn with --plan & --resume-wip.
+        for extra_facts in (
+            ("--fact", "resume_wip=fixer"),
+            ("--fact", "triage_status=needs-fix", "--fact", "resume_wip=true"),
+        ):
+            pr_fix = json.loads(
+                self._bs(
+                    "--json", "next", "--workflow", "pr", "--branch", "feat/wip", "--base", "main",
+                    "--plan", plan_rel, "--task-id", "2",
+                    "--host", "claude", "--reachable", "claude", *extra_facts,
+                ).stdout
+            )
+            self.assertEqual(pr_fix["STATE"], "fix_turn", extra_facts)
+            self.assertIn(f'--plan "{plan_rel}" --task-id "2" --resume-wip', pr_fix["NEXT_CMD"])
+
+        # pr: untracked draft or fix-used PR stops cleanly in dirty_unresumable without suggesting --fact resume_wip=true again.
+        self._write_pr("OPEN", True, "plain draft without review placeholder")
+        pr_draft = json.loads(
+            self._bs("--json", "next", "--workflow", "pr", "--branch", "feat/wip", "--base", "main", "--fact", "resume_wip=true").stdout
+        )
+        self.assertEqual(pr_draft["STATE"], "dirty_unresumable")
+        self.assertIn("`draft`", pr_draft["next"])
+        self.assertNotIn("--fact resume_wip=true", pr_draft["next"])
+
+        # pr: BLOCKED_BY_DEFECTS without user_granted tells the caller to pass user_granted=true; with user_granted routes to user_granted_fix.
+        self._write_pr("OPEN", True, "## Review Status\n\n**Gate:** BLOCKED_BY_DEFECTS (2 passes)")
+        pr_blk_nogrant = json.loads(
+            self._bs("--json", "next", "--workflow", "pr", "--branch", "feat/wip", "--base", "main", "--fact", "resume_wip=true").stdout
+        )
+        self.assertEqual(pr_blk_nogrant["STATE"], "dirty_unresumable")
+        self.assertIn("--fact user_granted=true", pr_blk_nogrant["next"])
+
+        pr_ug = json.loads(
+            self._bs(
+                "--json", "next", "--workflow", "pr", "--branch", "feat/wip", "--base", "main",
+                "--plan", plan_rel, "--task-id", "2",
+                "--host", "claude", "--reachable", "claude", "--fact", "user_granted=true", "--fact", "resume_wip=fixer",
+            ).stdout
+        )
+        self.assertEqual(pr_ug["STATE"], "user_granted_fix")
+        self.assertIn(f'--plan "{plan_rel}" --task-id "2" --resume-wip', pr_ug["NEXT_CMD"])
+
+        # Once the fresh worker commits cleanly, --plan flows through verify_commits and --resume-wip disappears.
+        self._clear_pr()
+        with open(plan_file, "w", encoding="utf-8") as f:
+            f.write(
+                "# WIP\n\n**Status:** In Progress\n**Base branch:** main\n\n"
+                "## Implementation Tasks\n\n- [x] Task 1: first\n- [x] Task 2: second\n"
+            )
+        self._git("add", "wip.py", plan_rel)
+        self._git("commit", "-q", "-m", "feat(wip): second (Task 2)")
+        pr_ver = json.loads(
+            self._bs("--json", "next", "--workflow", "pr", "--branch", "feat/wip", "--base", "main", "--plan", plan_rel, "--fact", "resume_wip=true").stdout
+        )
+        self.assertEqual(pr_ver["STATE"], "verify_commits")
+        self.assertIn(f'--plan "{plan_rel}"', pr_ver["NEXT_CMD"])
+        self.assertNotIn("--resume-wip", pr_ver["NEXT_CMD"])
 
 
 if __name__ == "__main__":
