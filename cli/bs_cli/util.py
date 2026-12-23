@@ -186,10 +186,17 @@ def _parse_env_file(path: str, target: dict[str, str]) -> None:
             target[key] = val
 
 
+def bs_home() -> str:
+    """Single bootstrap root directory: ${BS_HOME:-~/.bootstrap}, normalized to an absolute path."""
+    raw = (os.environ.get("BS_HOME") or "").strip()
+    if raw:
+        return os.path.abspath(os.path.expanduser(raw))
+    return os.path.abspath(os.path.join(os.path.expanduser("~"), ".bootstrap"))
+
+
 def user_models_env() -> str:
-    """The user's own model settings, read on every run: ${XDG_CONFIG_HOME:-~/.config}/bootstrap/models.env."""
-    config = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
-    return os.path.join(config, "bootstrap", "models.env")
+    """The user's own model settings, read on every run: ${BS_HOME:-~/.bootstrap}/models.env."""
+    return os.path.join(bs_home(), "models.env")
 
 
 def load_models() -> tuple[dict[str, str], dict[str, str]]:

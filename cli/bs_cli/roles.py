@@ -39,7 +39,7 @@ _ROLE_NEXT_USAGE = "fix the call (bs role resolve --host <provider> --role <role
 _MODELS_USAGE = """\
 Usage: bs models [--host <provider>] [--host-model <model>] [--reachable <csv>] [--tier <low|high>]
                  [--implementer <route>] [--reviewer <route>]
-Shows your model settings (${XDG_CONFIG_HOME:-~/.config}/bootstrap/models.env, read on every run) and, with
+Shows your model settings (${BS_HOME:-~/.bootstrap}/models.env, read on every run) and, with
 --host, the route and effort each role resolves to and where the route came from. Without --reachable, every provider counts as
 reachable. Warns about leftover settings bs no longer reads, Pi models that ~/.pi/agent/models.json does not
 define, and a reviewer that runs the same route as the work it reviews.

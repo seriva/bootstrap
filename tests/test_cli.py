@@ -178,7 +178,7 @@ class SchemaTests(unittest.TestCase):
 
             bin_dir = os.path.join(td, "bin")
             write_fake_gh(bin_dir, os.path.join(td, "fake-gh"))
-            env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "XDG_STATE_HOME": os.path.join(td, "xdg-state")}
+            env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "BS_HOME": os.path.join(td, "bs-home")}
             res = subprocess.run(
                 [BS_BIN, "--json", "next", "--schema", custom_path, "--branch", "feat/custom-hook"],
                 cwd=REPO_DIR,
@@ -1662,7 +1662,7 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         synced_head = self._git("rev-parse", "HEAD")
 
         # Wipe any state checkpoint (e.g. fresh container/clone) and verify exec advances past the legacy phase PR + main sync to Task 2.1.
-        shutil.rmtree(os.path.join(self.env["XDG_STATE_HOME"], "bootstrap", "runs"), ignore_errors=True)
+        shutil.rmtree(os.path.join(self.env["BS_HOME"], "state", "runs"), ignore_errors=True)
         e_next = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
         self.assertEqual(e_next["STATE"], "run_task")
         self.assertEqual(e_next["TASK_ID"], "2.1")
@@ -1708,7 +1708,7 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self._git("push", "-q", "origin", "main")
 
         self.assertEqual(self._bs("plan", "branch", plan_rel).returncode, 0)
-        models_env = os.path.join(self.env["XDG_CONFIG_HOME"], "bootstrap", "models.env")
+        models_env = os.path.join(self.env["BS_HOME"], "models.env")
         os.makedirs(os.path.dirname(models_env), exist_ok=True)
         with open(models_env, "w", encoding="utf-8") as f:
             f.write(

@@ -8,7 +8,7 @@ import shutil
 from typing import Any, Callable
 
 from bs_cli.roles import model_warnings
-from bs_cli.util import CLI_DIR, BsError, BsParser, load_models, load_paths, print_json, user_models_env
+from bs_cli.util import CLI_DIR, BsError, BsParser, bs_home, load_models, load_paths, print_json, user_models_env
 
 _USAGE = """\
 Usage: bs install [--source <bootstrap-repo>]
@@ -20,10 +20,6 @@ _NEXT = "fix the call (bs install [--source <bootstrap-repo>]), then retry"
 
 def _home(*parts: str) -> str:
     return os.path.join(os.path.expanduser("~"), *parts)
-
-
-def _xdg(var: str, *default: str) -> str:
-    return os.environ.get(var) or _home(*default)
 
 
 def _read(path: str) -> str:
@@ -67,7 +63,7 @@ class _Installer:
     def __init__(self, source: str) -> None:
         self.src = os.path.join(source, "workflows")
         self.source = source
-        self.share = os.path.join(_xdg("XDG_DATA_HOME", ".local", "share"), "bootstrap")
+        self.share = bs_home()
         self.cli_dest = os.path.join(self.share, "cli")
         self.cli_bin = os.path.join(self.cli_dest, "bs")
         self.skills = sorted(
@@ -158,7 +154,7 @@ class _Installer:
 
     def install_docs(self) -> None:
         self.mirror(os.path.join(self.src, "roles"), os.path.join(self.share, "roles"), self.render, ".md")
-        # The share dir holds only what this installer puts there, so stale top-level docs go too.
+        # Only top-level *.md files are mirrored, so stale shared docs are pruned while user files (models.env, state/) stay untouched.
         self.mirror(os.path.join(self.src, "shared"), self.share, self.render, ".md")
         # Models come only from the user's own models.env, read on every run; an earlier install left defaults here.
         stale_models = os.path.join(self.cli_dest, "models.env")
@@ -176,7 +172,18 @@ class _Installer:
         os.makedirs(os.path.dirname(link), exist_ok=True)
         if os.path.islink(link):
             target = os.readlink(link)
-            if not (target.startswith(self.share + os.sep) or target.startswith(self.source + os.sep)):
+            norm_target = os.path.abspath(os.path.join(os.path.dirname(link), target))
+            owned_roots = {
+                os.path.abspath(self.share),
+                os.path.abspath(self.source),
+                os.path.abspath(_home(".bootstrap")),
+                os.path.abspath(_home(".local", "share", "bootstrap")),
+            }
+            xdg_data = (os.environ.get("XDG_DATA_HOME") or "").strip()
+            if xdg_data:
+                owned_roots.add(os.path.abspath(os.path.join(os.path.expanduser(xdg_data), "bootstrap")))
+            if not any(norm_target.startswith(root + os.sep) for root in owned_roots):
+                self.log.append(f"Left {link} alone (points to {target}, not a bootstrap link)")
                 return
             os.remove(link)
         elif os.path.exists(link):

@@ -25,7 +25,7 @@ GIT_ENV = {
     "GIT_COMMITTER_NAME": "test",
     "GIT_COMMITTER_EMAIL": "test@example.invalid",
 }
-UNSET_ENV = ("LEFTHOOK_EXCLUDE", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "BS_MODELS_ENV", "BS_FLOWS_DIR", "BS_ROLES_DIR")
+UNSET_ENV = ("LEFTHOOK_EXCLUDE", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "BS_HOME", "BS_MODELS_ENV", "BS_FLOWS_DIR", "BS_ROLES_DIR")
 
 # Fake gh, driven by files in $FAKE_GH:
 #   calls                       every invocation, one per line
@@ -198,9 +198,8 @@ class BsTestCase(unittest.TestCase):
         self.env.update(
             PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
             FAKE_GH=self.fake,
-            XDG_STATE_HOME=os.path.join(self.sandbox, "state"),
-            # bs reads the user's models.env on every run; keep the real one out of the tests.
-            XDG_CONFIG_HOME=os.path.join(self.sandbox, "config"),
+            # Isolate bs state, checkpoints, and models.env from the real ~/.bootstrap.
+            BS_HOME=os.path.join(self.sandbox, "bs-home"),
             BS_PR_CI_POLL_INTERVAL="0",
             BS_PR_CI_POLL_LIMIT="3",
         )

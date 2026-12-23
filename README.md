@@ -65,13 +65,13 @@ flowchart LR
     Schemas["Flow Schemas (workflows/flows/<name>/ or .bootstrap/flows/<name>/)"] -->|"states, facts & verify"| CLI
     Rules["Markdown Rules (rules.md inside each flow dir)"] -->|"rules_ref sections"| CLI
     Roles["Role Briefs (workflows/roles/ or .bootstrap/roles/)"] -->|"worker briefs"| CLI
-    Truth["Live Ground Truth (git, plans/, PR body, XDG cache)"] -->|"capability facts"| CLI
+    Truth["Live Ground Truth (git, plans/, PR body, state cache)"] -->|"capability facts"| CLI
     CLI -->|"ACTION + VERIFY + NEXT_CMD + RULE + next:"| Skill
     Skill -->|"delegate_task"| Workers["Fresh Workers"]
     Workers -->|"commits, gates, findings"| Truth
 ```
 
-- `bs next` reads live git state, `plans/`, PR bodies, and out-of-repo gate checkpoints (`${XDG_STATE_HOME:-~/.local/state}/bootstrap/runs/`) on every step, so interrupted runs resume cleanly without leaving temp files in your repo.
+- `bs next` reads live git state, `plans/`, PR bodies, and out-of-repo gate checkpoints (`${BS_HOME:-~/.bootstrap}/state/runs/`) on every step, so interrupted runs resume cleanly without leaving temp files in your repo.
 - Dispatched workers read only their short `role-*.md` brief and shared conventions instead of orchestrator skills.
 - Every `bs` subcommand supports `--json` and ends errors with a `next: <action>` line instead of a Python traceback (`bs gate run` passes through the wrapped command's exit code directly).
 
@@ -171,7 +171,7 @@ For everyday edits on your current branch with no clean-tree check or PR:
 `/bs-task` commits only when asked (and only its own files), and `/bs-review` warns without modifying anything if your tree changes during review.
 
 ### Choosing models
-Each role (implementer, reviewer, defect fixer) runs on a route: a provider and, optionally, a model and an effort, written `<provider>[:<model>][@<effort>]` (provider is `claude`, `agy`, `codex`, `pi`, or `host` for your current tool). Set the routes you want in `${XDG_CONFIG_HOME:-~/.config}/bootstrap/models.env`. `bs` reads it on every run, so changes apply without reinstalling:
+Each role (implementer, reviewer, defect fixer) runs on a route: a provider and, optionally, a model and an effort, written `<provider>[:<model>][@<effort>]` (provider is `claude`, `agy`, `codex`, `pi`, or `host` for your current tool). Set the routes you want in `${BS_HOME:-~/.bootstrap}/models.env`. `bs` reads it on every run, so changes apply without reinstalling:
 
 ```sh
 # low tier (default)

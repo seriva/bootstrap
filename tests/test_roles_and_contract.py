@@ -130,7 +130,7 @@ SETTING_REFUSALS = [
 
 class ModelSettingsTests(BsTestCase):
     def user_models(self, content: str) -> None:
-        self.write(os.path.join(self.env["XDG_CONFIG_HOME"], "bootstrap", "models.env"), content)
+        self.write(os.path.join(self.env["BS_HOME"], "models.env"), content)
 
     def test_setting_routes(self) -> None:
         for content, args, want in SETTING_ROUTES:

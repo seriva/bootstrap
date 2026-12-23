@@ -45,7 +45,7 @@ class InstallTests(BsTestCase):
             InstallTests.shared_home = os.path.realpath(home)
             self.install(InstallTests.shared_home, seed=True)
             # Re-install through the installed copy: it finds the repo it came from.
-            self.install(InstallTests.shared_home, argv0=[os.path.join(InstallTests.shared_home, ".local", "share", "bootstrap", "cli", "bs")])
+            self.install(InstallTests.shared_home, argv0=[os.path.join(InstallTests.shared_home, ".bootstrap", "cli", "bs")])
         self.home = InstallTests.shared_home
 
     @classmethod
@@ -60,33 +60,48 @@ class InstallTests(BsTestCase):
             os.makedirs(os.path.join(home, d))
         return home
 
-    def install(self, home: str, seed: bool = False, argv0: list[str] | None = None, path: str = "") -> subprocess.CompletedProcess[str]:
+    def install(
+        self,
+        home: str,
+        seed: bool = False,
+        argv0: list[str] | None = None,
+        path: str = "",
+        extra_env: dict[str, str] | None = None,
+        cwd: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
         for d in (".gemini", ".claude", ".codex", ".pi") if seed else ():
             os.makedirs(os.path.join(home, d), exist_ok=True)
-        env = {**self.env, "HOME": home, "XDG_CONFIG_HOME": f"{home}/.config", "XDG_DATA_HOME": f"{home}/.local/share"}
+        env = {k: v for k, v in self.env.items() if k != "BS_HOME"}
+        env["HOME"] = home
         if path:
             env["PATH"] = path
+        if extra_env:
+            env.update(extra_env)
         if seed:
-            # The user's own role settings, read by the installed bs on every run.
-            self.write(f"{home}/.config/bootstrap/models.env", 'BS_IMPLEMENTER="codex:override-model"\nBS_REVIEWER_HIGH="agy:override-high"\n')
+            # The user's own role settings and state under ~/.bootstrap, preserved across bs install.
+            self.write(f"{home}/.bootstrap/models.env", 'BS_IMPLEMENTER="codex:override-model"\nBS_REVIEWER_HIGH="agy:override-high"\n')
+            self.write(f"{home}/.bootstrap/state/runs/sample.json", '{"reviewed_head":"abc"}\n')
+            # Legacy ~/.local/bin/bs symlink from pre-~/.bootstrap install should be upgraded cleanly.
+            os.makedirs(f"{home}/.local/bin", exist_ok=True)
+            os.symlink(f"{home}/.local/share/bootstrap/cli/bs", f"{home}/.local/bin/bs")
             # Leftovers of an earlier install next to the user's own entries.
-            for d in (".claude/skills/bs-dropped", ".claude/skills/own-skill", ".pi/agent/skills/bs-dropped", ".local/share/bootstrap/flows/stale-flow"):
+            for d in (".claude/skills/bs-dropped", ".claude/skills/own-skill", ".pi/agent/skills/bs-dropped", ".bootstrap/flows/stale-flow"):
                 os.makedirs(f"{home}/{d}")
             for f in (
                 ".pi/agent/prompts/bs-dropped.md", ".pi/agent/prompts/own.md",
-                ".local/share/bootstrap/stale-doc.md", ".local/share/bootstrap/cli/bs_cli/stale.py",
-                ".local/share/bootstrap/roles/role-stale.md", ".local/share/bootstrap/flows/stale-flow/workflow.json",
-                ".local/share/bootstrap/cli/models.env",
+                ".bootstrap/stale-doc.md", ".bootstrap/cli/bs_cli/stale.py",
+                ".bootstrap/roles/role-stale.md", ".bootstrap/flows/stale-flow/workflow.json",
+                ".bootstrap/cli/models.env",
             ):
                 self.write(f"{home}/{f}", "")
         cmd = argv0 + ["install"] if argv0 else [os.path.join(REPO_DIR, "install.sh")]
-        res = subprocess.run(cmd, env=env, text=True, capture_output=True)
+        res = subprocess.run(cmd, cwd=cwd, env=env, text=True, capture_output=True)
         self.assertEqual(res.returncode, 0, res.stderr)
         return res
 
     @property
     def share(self) -> str:
-        return os.path.join(self.home, ".local", "share", "bootstrap")
+        return os.path.join(self.home, ".bootstrap")
 
     def installed(self, *parts: str) -> str:
         return self.read(os.path.join(self.share, *parts))
@@ -95,13 +110,14 @@ class InstallTests(BsTestCase):
 
     def test_stale_entries_removed_and_own_kept(self) -> None:
         for rel in (
-            ".claude/skills/bs-dropped", ".pi/agent/prompts/bs-dropped.md", ".pi/agent/skills/bs-dropped", ".local/share/bootstrap/stale-doc.md",
-            ".local/share/bootstrap/cli/bs_cli/stale.py", ".local/share/bootstrap/roles/role-stale.md", ".local/share/bootstrap/flows/stale-flow",
-            ".local/share/bootstrap/cli/models.env",
+            ".claude/skills/bs-dropped", ".pi/agent/prompts/bs-dropped.md", ".pi/agent/skills/bs-dropped", ".bootstrap/stale-doc.md",
+            ".bootstrap/cli/bs_cli/stale.py", ".bootstrap/roles/role-stale.md", ".bootstrap/flows/stale-flow",
+            ".bootstrap/cli/models.env",
         ):
             self.assertFalse(os.path.lexists(os.path.join(self.home, rel)), rel)
-        for rel in (".claude/skills/own-skill", ".pi/agent/prompts/own.md"):
+        for rel in (".claude/skills/own-skill", ".pi/agent/prompts/own.md", ".bootstrap/models.env", ".bootstrap/state/runs/sample.json"):
             self.assertTrue(os.path.lexists(os.path.join(self.home, rel)), rel)
+        self.assertEqual(os.readlink(os.path.join(self.home, ".local", "bin", "bs")), os.path.join(self.share, "cli", "bs"))
 
     def test_files_mirror_the_repo(self) -> None:
         self.assertEqual(md_names(os.path.join(self.share, "roles")), md_names(os.path.join(WORKFLOWS, "roles")))
@@ -138,7 +154,7 @@ class InstallTests(BsTestCase):
 
     def test_models_and_installed_cli(self) -> None:
         bs = os.path.join(self.share, "cli", "bs")
-        env = {**self.env, "XDG_CONFIG_HOME": f"{self.home}/.config"}
+        env = {**self.env, "BS_HOME": self.share}
 
         def resolve(*args: str) -> list[str]:
             return subprocess.run([bs, "role", "resolve", *args], env=env, text=True, capture_output=True).stdout.splitlines()
@@ -147,9 +163,9 @@ class InstallTests(BsTestCase):
         self.assertIn("MODEL=override-model", resolve("--host", "claude", "--role", "implementer", "--reachable", "codex"))
         self.assertIn("MODEL=override-high", resolve("--host", "claude", "--role", "reviewer", "--tier", "high", "--reachable", "agy"))
         # A changed user file applies on the next run, without reinstalling.
-        config = self.mkdtemp("config.")
-        self.write(os.path.join(config, "bootstrap", "models.env"), 'BS_IMPLEMENTER="codex:edited-model"\n')
-        env["XDG_CONFIG_HOME"] = config
+        alt = self.mkdtemp("bs-home.")
+        self.write(os.path.join(alt, "models.env"), 'BS_IMPLEMENTER="codex:edited-model"\n')
+        env["BS_HOME"] = alt
         self.assertIn("MODEL=edited-model", resolve("--host", "claude", "--role", "implementer", "--reachable", "codex"))
 
     def test_installed_init_and_sync_use_installed_scaffold(self) -> None:
@@ -170,7 +186,43 @@ class InstallTests(BsTestCase):
         for absent in (".gemini", ".codex", ".pi"):
             self.assertFalse(os.path.exists(os.path.join(home, absent)), absent)
         self.assertFalse(os.path.islink(user_bs), "a user's own ~/.local/bin/bs is never replaced")
-        self.assertEqual(sorted(json.loads(self.read(f"{home}/.local/share/bootstrap/cli/paths.json"))["hosts"]), ["claude"])
+        self.assertEqual(sorted(json.loads(self.read(f"{home}/.bootstrap/cli/paths.json"))["hosts"]), ["claude"])
+
+    def test_bs_home_normalization_and_symlink_upgrades(self) -> None:
+        # 1. Trailing slash, tilde, and relative BS_HOME all normalize to absolute paths and update ~/.local/bin/bs cleanly.
+        home = self.make_home(hosts=(".claude",))
+        work = self.mkdtemp("cwd.")
+        custom = os.path.join(self.sandbox, "custom-bs")
+        os.makedirs(os.path.join(home, ".local", "bin"), exist_ok=True)
+        link = os.path.join(home, ".local", "bin", "bs")
+        os.symlink(os.path.join(custom, "cli", "old-bs"), link)
+        self.install(home, extra_env={"BS_HOME": custom + os.sep})
+        self.assertEqual(os.readlink(link), os.path.join(custom, "cli", "bs"))
+        self.install(home, extra_env={"BS_HOME": custom + os.sep})
+        self.assertEqual(os.readlink(link), os.path.join(custom, "cli", "bs"))
+
+        self.install(home, extra_env={"BS_HOME": "~/my-bs"}, cwd=work)
+        want_tilde = os.path.join(home, "my-bs")
+        self.assertFalse(os.path.exists(os.path.join(work, "~")), "must not create literal ~ dir in CWD")
+        self.assertTrue(os.path.isfile(os.path.join(want_tilde, "cli", "bs")))
+        self.assertIn(want_tilde, self.read(os.path.join(home, ".claude", "skills", "bs-run", "SKILL.md")))
+
+        self.install(home, extra_env={"BS_HOME": "./rel-bs"}, cwd=work)
+        want_rel = os.path.join(work, "rel-bs")
+        self.assertEqual(json.loads(self.read(os.path.join(want_rel, "cli", "paths.json")))["share_dir"], want_rel)
+        self.assertIn(want_rel, self.read(os.path.join(home, ".claude", "skills", "bs-run", "SKILL.md")))
+
+        # 2. Upgrading from a custom XDG_DATA_HOME install and moving from default ~/.bootstrap to custom BS_HOME both relink ~/.local/bin/bs.
+        home2 = self.make_home(hosts=(".claude",))
+        link2 = os.path.join(home2, ".local", "bin", "bs")
+        os.makedirs(os.path.dirname(link2), exist_ok=True)
+        old_xdg = os.path.join(self.sandbox, "old-xdg")
+        os.symlink(os.path.join(old_xdg, "bootstrap", "cli", "bs"), link2)
+        self.install(home2, extra_env={"XDG_DATA_HOME": old_xdg})
+        self.assertEqual(os.readlink(link2), os.path.join(home2, ".bootstrap", "cli", "bs"))
+        moved = os.path.join(self.sandbox, "moved-bs")
+        self.install(home2, extra_env={"BS_HOME": moved})
+        self.assertEqual(os.readlink(link2), os.path.join(moved, "cli", "bs"))
 
     # -- integrity of what agents read --------------------------------------
 

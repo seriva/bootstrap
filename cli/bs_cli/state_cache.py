@@ -1,6 +1,6 @@
 """Out-of-repo ephemeral verification and review checkpoint store.
 
-Stores pre-PR verification and per-task review state under `${XDG_STATE_HOME:-~/.local/state}/bootstrap/runs/`
+Stores pre-PR verification and per-task review state under `${BS_HOME:-~/.bootstrap}/state/runs/`
 so `bs next` can enforce verification and task review before advancing without writing files in the repo.
 """
 
@@ -12,10 +12,11 @@ import json
 import os
 from typing import Any
 
+from bs_cli.util import bs_home
+
 
 def _state_dir() -> str:
-    base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
-    return os.path.join(base, "bootstrap", "runs")
+    return os.path.join(bs_home(), "state", "runs")
 
 
 def _checkpoint_path(repo_path: str, branch: str) -> str:

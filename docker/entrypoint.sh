@@ -33,12 +33,12 @@ mkdir -p "$WORKSPACE_DIR" "$T3_DIR" \
   /home/coder/.pi \
   /home/coder/.ssh \
   /home/coder/.npm-global \
-  /home/coder/.local/state/bootstrap \
+  /home/coder/.bootstrap \
   2>/dev/null || true
 
 # Fix permissions if running with sudo/root access
 if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
-  sudo chown -R coder:coder /home/coder/.t3 /home/coder/.claude /home/coder/.gemini /home/coder/.codex /home/coder/.pi /home/coder/.config /home/coder/.local/state /home/coder/.ssh 2>/dev/null || true
+  sudo chown -R coder:coder /home/coder/.t3 /home/coder/.bootstrap /home/coder/.claude /home/coder/.gemini /home/coder/.codex /home/coder/.pi /home/coder/.config /home/coder/.ssh 2>/dev/null || true
   chmod 700 /home/coder/.ssh 2>/dev/null || true
 fi
 
