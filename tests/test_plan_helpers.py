@@ -58,6 +58,7 @@ class PlanStateTests(BsTestCase):
         plans = os.path.join(r, "plans")
         self.write_plan(f"{plans}/a-plan.md", "**Status:** In Progress  ", TASKS_OPEN)
         self.write_plan(f"{plans}/v1.0.0/b-plan.md", "**Status:** Draft", TASKS_DONE)
+        self.write_plan(f"{plans}/v3.0.0/01-prep/nested-plan.md", "**Status:** Draft", TASKS_OPEN)
         self.write_plan(f"{plans}/c-plan.md", "**Status:** Completed (2026-01-01)", TASKS_OPEN)
         self.write_plan(f"{plans}/archive/d-plan.md", "**Status:** In Progress", TASKS_OPEN)
         for name in ("template.md", "follow-ups.md", "roadmap.md"):
@@ -67,7 +68,7 @@ class PlanStateTests(BsTestCase):
         self.write_plan(f"{plans}/nocolon-plan.md", "**Status:** Draft", TASKS_NO_COLON)
         os.makedirs(os.path.join(r, "sub"))
 
-        active = "plans/a-plan.md\nplans/e-plan.md\nplans/flat-plan.md\nplans/nocolon-plan.md\nplans/v1.0.0/b-plan.md"
+        active = "plans/a-plan.md\nplans/e-plan.md\nplans/flat-plan.md\nplans/nocolon-plan.md\nplans/v1.0.0/b-plan.md\nplans/v3.0.0/01-prep/nested-plan.md"
         self.assertEqual(self.run_bs(r, "plan", "state", "active").out, active)
         self.assertEqual(self.run_bs(os.path.join(r, "sub"), "plan", "state", "active").out, active, "from a subdirectory")
         for cwd in (r, os.path.join(r, "sub")):

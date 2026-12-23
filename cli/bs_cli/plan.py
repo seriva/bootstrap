@@ -73,10 +73,10 @@ def list_active_plans(top: str) -> list[str]:
     """Return sorted repo-root-relative paths of active (Draft / In Progress) plans."""
     skip = {"roadmap.md", "template.md", "follow-ups.md"}
     candidates = glob.glob(os.path.join(top, "plans", "*.md")) + glob.glob(
-        os.path.join(top, "plans", "v*", "*.md")
+        os.path.join(top, "plans", "v*", "**", "*.md"), recursive=True
     )
     active: list[str] = []
-    for abs_path in candidates:
+    for abs_path in sorted(set(candidates)):
         if not os.path.isfile(abs_path):
             continue
         if os.path.basename(abs_path) in skip:
@@ -92,11 +92,17 @@ def plan_for_branch(top: str, branch: str) -> str:
         return ""
     slug = branch[len("feat/") :]
     skip = {"roadmap.md", "template.md", "follow-ups.md"}
+    candidates = (
+        glob.glob(os.path.join(top, "plans", "*.md"))
+        + glob.glob(os.path.join(top, "plans", "v*", "**", "*.md"), recursive=True)
+        + glob.glob(os.path.join(top, "plans", "archive", "*.md"))
+    )
     matches = sorted(
-        os.path.relpath(p, top)
-        for pattern in ("*.md", os.path.join("v*", "*.md"), os.path.join("archive", "*.md"))
-        for p in glob.glob(os.path.join(top, "plans", pattern))
-        if os.path.isfile(p) and os.path.basename(p) not in skip and _slug_of(p) == slug
+        {
+            os.path.relpath(p, top)
+            for p in candidates
+            if os.path.isfile(p) and os.path.basename(p) not in skip and _slug_of(p) == slug
+        }
     )
     return matches[0] if len(matches) == 1 else ""
 
