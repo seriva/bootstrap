@@ -34,11 +34,9 @@ ROUTES = [
      {"PROVIDER": "claude", "MODEL": OPUS}),
     (("--host", "pi", "--role", "reviewer", "--reviewer", "pi:ollama/qwen:7b", "--reachable", "pi"),
      {"PROVIDER": "pi", "MODEL": "ollama/qwen:7b"}),
-    # The fixer runs the implementer's route unless it has its own.
+    # The fixer always runs the active tier's implementer route.
     (("--host", "claude", "--role", "fixer", "--implementer", "codex:gpt-6.1-terra", "--reachable", "codex"),
      {"PROVIDER": "codex", "MODEL": "gpt-6.1-terra", "EFFORT": "high"}),
-    (("--host", "claude", "--role", "fixer", "--implementer", "codex:gpt-6.1-terra", "--fixer", f"claude:{OPUS}", "--reachable", "claude,codex"),
-     {"PROVIDER": "claude", "MODEL": OPUS}),
     # Outside T3 Code an orchestrated review waits for one.
     (("--host", "claude", "--role", "reviewer"),
      {"VIA": "pending-review", "MODEL": "none"}),
@@ -93,8 +91,6 @@ SETTING_ROUTES = [
      {"PROVIDER": "pi", "MODEL": SWIFT, "EFFORT": "high", "ON_UNAVAILABLE": "pending-review"}),
     (PI_ROLES, ("--host", "pi", "--role", "fixer", "--reachable", "pi"),
      {"PROVIDER": "pi", "MODEL": QWEN, "EFFORT": "high"}),
-    (PI_ROLES + f'BS_FIXER="claude:{OPUS}"\n', ("--host", "pi", "--role", "fixer", "--reachable", "pi,claude"),
-     {"PROVIDER": "claude", "MODEL": OPUS, "ON_UNAVAILABLE": "stop"}),
     # Flags beat settings.
     (PI_ROLES, ("--host", "pi", "--role", "reviewer", "--reviewer", "pi:strata/other", "--reachable", "pi"),
      {"MODEL": "strata/other"}),
@@ -107,8 +103,6 @@ SETTING_ROUTES = [
      {"MODEL": QWEN, "EFFORT": "high"}),
     (f'BS_IMPLEMENTER="pi:{QWEN}@low"\n', ("--host", "pi", "--role", "fixer", "--reachable", "pi"),
      {"MODEL": QWEN, "EFFORT": "high"}),
-    (PI_ROLES + f'BS_FIXER="pi:{QWEN}@xhigh"\n', ("--host", "pi", "--role", "fixer", "--reachable", "pi"),
-     {"MODEL": QWEN, "EFFORT": "xhigh"}),
     (f'BS_REVIEWER="pi:{SWIFT}@medium"\n', ("--host", "pi", "--role", "reviewer", "--reachable", "pi"),
      {"MODEL": SWIFT, "EFFORT": "medium"}),
     ('BS_REVIEWER="host@max"\n', ("--host", "pi", "--host-model", QWEN, "--role", "reviewer", "--reachable", "pi"),
@@ -160,22 +154,26 @@ class ModelSettingsTests(BsTestCase):
         return json.loads(res.out)
 
     def test_models_report(self) -> None:
-        self.user_models(f'BS_IMPLEMENTER="pi:{QWEN}"\nBS_REVIEWER="pi:{SWIFT}@max"\nBS_FIXER="pi:strata/missing@low"\nBS_MODEL_PI="old-style"\n')
+        self.user_models(f'BS_IMPLEMENTER="pi:{QWEN}"\nBS_REVIEWER="pi:{SWIFT}@max"\nBS_IMPLEMENTER_HIGH="pi:strata/missing@low"\nBS_FIXER="old-fixer"\nBS_MODEL_PI="old-style"\n')
         home = self.mkdtemp("home.")
         self.write(os.path.join(home, ".pi", "agent", "models.json"),
                    json.dumps({"providers": {"strata": {"models": [{"id": "qwen4-iq3"}, {"id": "swift-qwen4-iq3"}]}}}))
         report = self.models("--host", "pi", "--reachable", "pi", home=home)
         self.assertEqual(report["settings"], {
-            "BS_IMPLEMENTER": f"pi:{QWEN}", "BS_REVIEWER": f"pi:{SWIFT}@max", "BS_FIXER": "pi:strata/missing@low",
+            "BS_IMPLEMENTER": f"pi:{QWEN}",
+            "BS_REVIEWER": f"pi:{SWIFT}@max",
+            "BS_IMPLEMENTER_HIGH": "pi:strata/missing@low",
+            "BS_REVIEWER_HIGH": "",
         })
         self.assertEqual({r: (v["PROVIDER"], v["MODEL"], v["EFFORT"], v["FROM"]) for r, v in report["routes"].items()}, {
             "implementer": ("pi", QWEN, "high", "BS_IMPLEMENTER"), "reviewer": ("pi", SWIFT, "max", "BS_REVIEWER"),
-            "fixer": ("pi", "strata/missing", "low", "BS_FIXER"),
+            "fixer": ("pi", QWEN, "high", "BS_IMPLEMENTER (implementer)"),
         })
         warnings = report["warnings"]
-        self.assertEqual(len(warnings), 2, warnings)
-        self.assertIn("BS_MODEL_PI is no longer read", warnings[0])
-        self.assertIn('BS_FIXER "pi:strata/missing": Pi provider "strata" has no model "missing"', warnings[1])
+        self.assertEqual(len(warnings), 3, warnings)
+        self.assertIn("BS_FIXER is no longer read", warnings[0])
+        self.assertIn("BS_MODEL_PI is no longer read", warnings[1])
+        self.assertIn('BS_IMPLEMENTER_HIGH "pi:strata/missing": Pi provider "strata" has no model "missing"', warnings[2])
 
         text = self.run_bs(self.sandbox, "models", check_tree=False)
         self.assertCode(text, 0)
@@ -191,17 +189,52 @@ class ModelSettingsTests(BsTestCase):
                          "(off, minimal, low, medium, high, xhigh, max), so it is read as part of the model name")
         self.assertFalse(any("@20260101" in w for w in report["warnings"]), "a dated model is no typo")
 
+        # High tier keys (BS_IMPLEMENTER_HIGH / BS_REVIEWER_HIGH): fixer defaults to high implementer without its effort.
+        self.user_models(
+            f'BS_IMPLEMENTER="pi:{QWEN}"\nBS_REVIEWER="pi:{SWIFT}"\n'
+            f'BS_IMPLEMENTER_HIGH="claude:{OPUS}@low"\nBS_REVIEWER_HIGH="agy:{HYDROGEN}@max"\n'
+        )
+        report = self.models("--host", "pi", "--reachable", "pi,claude,agy", home=home)
+        self.assertEqual(report["tier"], "low")
+        self.assertEqual(
+            {r: (v["PROVIDER"], v["MODEL"], v["EFFORT"], v["FROM"]) for r, v in report["high_routes"].items()},
+            {
+                "implementer": ("claude", OPUS, "low", "BS_IMPLEMENTER_HIGH"),
+                "reviewer": ("agy", HYDROGEN, "max", "BS_REVIEWER_HIGH"),
+                "fixer": ("claude", OPUS, "high", "BS_IMPLEMENTER_HIGH (implementer)"),
+            },
+        )
+        high_only = self.models("--host", "pi", "--tier", "high", "--reachable", "pi,claude,agy", home=home)
+        self.assertEqual(high_only["tier"], "high")
+        self.assertEqual(high_only["routes"]["reviewer"]["MODEL"], HYDROGEN)
+        self.assertEqual(high_only["routes"]["fixer"]["MODEL"], OPUS)
+        bad_tier = self.run_bs(self.sandbox, "role", "resolve", "--host", "pi", "--role", "reviewer", "--tier", "ultra", check_tree=False)
+        self.assertCode(bad_tier, 2)
+        self.assertNext(bad_tier, "fix --tier")
+
+        # High-tier same-route warnings name BS_REVIEWER_HIGH (on --tier high AND in low-tier high_routes preview),
+        # and low-tier CLI overrides do not leak into the high_routes preview.
+        self.user_models(
+            f'BS_IMPLEMENTER="pi:{QWEN}"\nBS_REVIEWER="agy:{HYDROGEN}"\n'
+            f'BS_IMPLEMENTER_HIGH="claude:{OPUS}"\nBS_REVIEWER_HIGH="claude:{OPUS}"\n'
+        )
+        hi_warn = self.models("--host", "pi", "--tier", "high", "--reachable", "pi,claude,agy", home=home)["warnings"]
+        self.assertTrue(any("set BS_REVIEWER_HIGH to another model" in w for w in hi_warn), hi_warn)
+        lo_rep = self.models("--host", "pi", "--reviewer", f"pi:{SWIFT}", "--reachable", "pi,claude,agy", home=home)
+        self.assertTrue(any("high-tier reviewer and implementer both run" in w and "BS_REVIEWER_HIGH" in w for w in lo_rep["warnings"]), lo_rep["warnings"])
+        self.assertEqual(lo_rep["routes"]["reviewer"]["MODEL"], SWIFT)
+        self.assertEqual(lo_rep["high_routes"]["reviewer"]["MODEL"], OPUS)
+
     def test_models_warns_when_the_reviewer_reviews_its_own_route(self) -> None:
-        for content, writers in (
-            ("", ["implementer", "fixer"]),
-            (PI_ROLES, []),
-            (PI_ROLES + f'BS_FIXER="pi:{SWIFT}"\n', ["fixer"]),
+        for content, want in (
+            ("", True),
+            (PI_ROLES, False),
+            (f'BS_IMPLEMENTER="pi:{QWEN}"\nBS_REVIEWER="pi:{QWEN}"\n', True),
         ):
             with self.subTest(models=content):
                 self.user_models(content)
                 warnings = self.models("--host", "pi", "--host-model", QWEN)["warnings"]
-                flagged = [w.split(" both run")[0].removeprefix("reviewer and ") for w in warnings if " both run " in w]
-                self.assertEqual(flagged, writers)
+                self.assertEqual(any("reviewer and implementer both run" in w for w in warnings), want, warnings)
 
 
 class NextLineContractTests(BsTestCase):

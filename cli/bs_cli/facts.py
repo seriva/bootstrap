@@ -10,6 +10,7 @@ from bs_cli import state_cache
 from bs_cli.git_ops import resolve_diff_target
 from bs_cli.plan import compute_drift, list_active_plans, parse_plan_info, parse_plan_tasks, parse_plan_tasks_text, plan_for_branch
 from bs_cli.review_state import inspect_pr
+from bs_cli.roles import high_reviewer_route, parse_tier
 from bs_cli.util import BsError, has_ref, load_paths, run_git
 
 
@@ -99,6 +100,9 @@ def _git_facts(top: str, opts: dict[str, Any], facts: dict[str, Any]) -> None:
     if task_id:
         extra_prompt_flags += f' --task-id "{task_id}"'
 
+    extra_facts = opts.get("extra_facts", {})
+    final_review = bool(extra_facts.get("final_review"))
+    fix_used = bool(extra_facts.get("fix_used"))
     facts.update(
         {
             "branch": branch,
@@ -114,6 +118,9 @@ def _git_facts(top: str, opts: dict[str, Any], facts: dict[str, Any]) -> None:
             "head_full": head_full,
             "head_short": head_full[:7],
             "head_gated": head_gated,
+            "final_review": final_review,
+            "fix_used": fix_used,
+            "mark_reviewed_cmd": "mark-final-reviewed" if final_review else "mark-reviewed",
             "plan": plan,
             "task_id": task_id,
             "extra_prompt_flags": extra_prompt_flags,
@@ -206,6 +213,37 @@ def _is_ancestor(top: str, ref_a: str, ref_b: str) -> bool:
     return bool(ref_a and ref_b and has_ref(ref_b, top) and run_git(["merge-base", "--is-ancestor", ref_a, ref_b], cwd=top).returncode == 0)
 
 
+def _advance_past_base_merges(
+    top: str, start_sha: str, base_branch: str, base_ref: str, slug: str, head_full: str
+) -> str:
+    """Advance `start_sha` along first-parent history past leading plan-header commits and base-branch sync merges."""
+    if not start_sha or start_sha == head_full:
+        return start_sha
+    commits = [
+        c
+        for c in run_git(["rev-list", "--first-parent", "--reverse", f"{start_sha}..{head_full}"], cwd=top).stdout.splitlines()
+        if c
+    ]
+    base_refs = [r for r in dict.fromkeys((base_ref, base_branch)) if r and has_ref(r, top)]
+    header_subj = f"docs({slug}): start plan"
+    cur = start_sha
+    for sha in commits:
+        info_line = run_git(["show", "-s", "--format=%P%n%s", sha], cwd=top).stdout.splitlines()
+        parents = info_line[0].split() if info_line else []
+        subj = info_line[1].strip() if len(info_line) > 1 else ""
+        if subj == header_subj:
+            cur = sha
+            continue
+        if any(_is_ancestor(top, sha, br) for br in base_refs):
+            cur = sha
+            continue
+        if len(parents) == 2 and any(_is_ancestor(top, parents[1], br) for br in base_refs):
+            cur = sha
+            continue
+        break
+    return cur
+
+
 def _unreviewed_base(top: str, plan_branch: str, base_branch: str, base_ref: str, slug: str, head_full: str) -> str:
     """Return the commit SHA up to which `plan_branch` has been reviewed (or plan-branch start).
 
@@ -236,34 +274,15 @@ def _unreviewed_base(top: str, plan_branch: str, base_branch: str, base_ref: str
         for c in run_git(["rev-list", "--first-parent", "--reverse", f"{reviewed}..{head_full}"], cwd=top).stdout.splitlines()
         if c
     ]
-    commit_meta: list[tuple[str, list[str], str]] = []
+    phase_pr_re = re.compile(rf"^Merge pull request #\d+ from [^/\s]+/feat/{re.escape(slug)}-phase-\S+")
     for sha in commits:
         info_line = run_git(["show", "-s", "--format=%P%n%s", sha], cwd=top).stdout.splitlines()
         parents = info_line[0].split() if info_line else []
         subj = info_line[1].strip() if len(info_line) > 1 else ""
-        commit_meta.append((sha, parents, subj))
-
-    start_idx = 0
-    phase_pr_re = re.compile(rf"^Merge pull request #\d+ from [^/\s]+/feat/{re.escape(slug)}-phase-\S+")
-    for idx, (sha, parents, subj) in enumerate(commit_meta):
         if len(parents) == 2 and phase_pr_re.match(subj):
             reviewed = sha
-            start_idx = idx + 1
 
-    base_refs = [r for r in dict.fromkeys((base_ref, base_branch)) if r and has_ref(r, top)]
-    header_subj = f"docs({slug}): start plan"
-    for sha, parents, subj in commit_meta[start_idx:]:
-        if subj == header_subj:
-            reviewed = sha
-            continue
-        if any(_is_ancestor(top, sha, br) for br in base_refs):
-            reviewed = sha
-            continue
-        if len(parents) == 2 and any(_is_ancestor(top, parents[1], br) for br in base_refs):
-            reviewed = sha
-            continue
-        break
-    return reviewed
+    return _advance_past_base_merges(top, reviewed, base_branch, base_ref, slug, head_full)
 
 
 def _task_checked_since(top: str, plan_rel: str, since_sha: str) -> dict[str, Any] | None:
@@ -299,11 +318,15 @@ def _plan_state(top: str, opts: dict[str, Any]) -> dict[str, Any]:
     )
     resume_wip_mode = _parse_resume_wip(opts.get("extra_facts", {}))
     resume_wip_val = "true" if resume_wip_mode == "auto" else resume_wip_mode
+    tier = parse_tier(opts.get("tier", ""))
+    high_reviewer = high_reviewer_route()
     facts: dict[str, Any] = {
         "cli": cli,
         "dirty": dirty,
         "resume_wip_mode": resume_wip_mode,
         "exec_resume_wip_flag": f" --fact resume_wip={resume_wip_val}" if (dirty and resume_wip_val) else "",
+        "tier": tier,
+        "tier_flag": " --tier high" if tier == "high" else "",
         "plan_missing": False,
         "active_plan_count": 0,
         "active_plans": "",
@@ -323,6 +346,9 @@ def _plan_state(top: str, opts: dict[str, Any]) -> dict[str, Any]:
         "task_since": "",
         "task_since_short": "",
         "unreviewed": False,
+        "final_review_needed": False,
+        "final_review_dirty": False,
+        "final_reviewer": high_reviewer if tier == "low" else "",
         "task_blocked": False,
         "task_blocked_reason": "",
         "legacy_phase_branches": "",
@@ -390,13 +416,34 @@ def _plan_state(top: str, opts: dict[str, Any]) -> dict[str, Any]:
     reviewed_head = _unreviewed_base(top, plan_branch, base_for_drift, base_ref, slug, head_full)
     unreviewed = bool(reviewed_head and head_full and reviewed_head != head_full)
     ckpt = state_cache.read_checkpoint(top, plan_branch) or {}
+    final_reviewed_head = str(ckpt.get("final_reviewed_head") or "")
     blocked_head = str(ckpt.get("blocked_head") or "")
-    task_blocked = bool(unreviewed and blocked_head and blocked_head == head_full)
-    task_blocked_reason = str(ckpt.get("blocked_reason") or "BLOCKED_BY_DEFECTS") if task_blocked else ""
 
     task_since = reviewed_head if unreviewed else head_full
-    if unreviewed or (dirty and not info["task_id"]):
-        resumed = _task_checked_since(top, info["plan"], task_since)
+    resumed = _task_checked_since(top, info["plan"], task_since) if (unreviewed or (dirty and not info["task_id"])) else None
+    final_enabled = bool(tier == "low" and high_reviewer)
+    branch_commits_ahead = _commits_ahead(top, base_for_drift, plan_branch)
+    final_reviewed_effective = ""
+    if final_reviewed_head and has_ref(final_reviewed_head, top) and _is_ancestor(top, final_reviewed_head, head_full):
+        final_reviewed_effective = _advance_past_base_merges(
+            top, final_reviewed_head, base_for_drift, base_ref, slug, head_full
+        )
+    unreviewed_task = bool(unreviewed and (not final_enabled or info["state"] != "finishing" or resumed))
+    final_review_needed = bool(
+        final_enabled
+        and info["state"] == "finishing"
+        and branch_commits_ahead > 0
+        and head_full
+        and final_reviewed_effective != head_full
+        and not unreviewed_task
+    )
+    final_review_dirty = bool(dirty and final_review_needed)
+    task_blocked = bool((unreviewed or final_review_needed) and blocked_head and blocked_head == head_full)
+    task_blocked_reason = str(ckpt.get("blocked_reason") or "BLOCKED_BY_DEFECTS") if task_blocked else ""
+
+    if final_review_needed:
+        task_id, task_title, task_line = "", "", "end-of-plan final review"
+    elif unreviewed or (dirty and not info["task_id"]):
         if resumed:
             task_id, task_title, task_line = resumed["id"], resumed["title"], resumed["line"]
         elif info["task_id"]:
@@ -420,7 +467,9 @@ def _plan_state(top: str, opts: dict[str, Any]) -> dict[str, Any]:
             "task_line": task_line,
             "task_since": task_since,
             "task_since_short": task_since[:7],
-            "unreviewed": unreviewed,
+            "unreviewed": unreviewed_task,
+            "final_review_needed": final_review_needed,
+            "final_review_dirty": final_review_dirty,
             "task_blocked": task_blocked,
             "task_blocked_reason": task_blocked_reason,
             "legacy_phase_branches": ", ".join(legacy),

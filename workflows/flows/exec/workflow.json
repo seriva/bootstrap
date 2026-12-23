@@ -14,6 +14,8 @@
     "TASK_ID": "{task_id}",
     "TASK_TITLE": "{task_title}",
     "TASK_SINCE": "{task_since_short}",
+    "TIER": "{tier}",
+    "FINAL_REVIEWER": "{final_reviewer}",
     "DRIFT": "{drift}"
   },
   "states": {
@@ -131,6 +133,15 @@
           }
         },
         {
+          "trigger": "resume_dirty_final_review",
+          "target": "final_review",
+          "when": { "final_review_dirty": true },
+          "set": {
+            "RESUME": "true",
+            "final_review_next": "resume interrupted end-of-plan final review WIP on `{plan_branch}` (vs `{base_or_main}`) with `{final_reviewer}` via `/bs-run local` (NEXT_CMD)"
+          }
+        },
+        {
           "trigger": "resume_dirty_wip",
           "target": "run_task",
           "when": { "dirty": true },
@@ -157,6 +168,15 @@
           }
         },
         {
+          "trigger": "plan_final_review",
+          "target": "final_review",
+          "when": { "final_review_needed": true },
+          "set": {
+            "RESUME": "false",
+            "final_review_next": "all tasks checked ({checked}/{total}): run one end-of-plan final review cycle on `{plan_branch}` (full diff vs `{base_or_main}`) with `{final_reviewer}` via `/bs-run local` (NEXT_CMD)"
+          }
+        },
+        {
           "trigger": "plan_finishing",
           "target": "finalize_plan",
           "when": { "plan_state": "finishing" }
@@ -176,10 +196,20 @@
       "description": "Execute `/bs-run local` for the next unchecked task (or resume an unreviewed task) on the plan branch.",
       "action": "run_workflow",
       "rules_ref": "rules.md#run-task",
-      "next_cmd": "\"{cli}\" next --workflow local --branch \"{plan_branch}\" --base \"{base_or_main}\" --plan \"{plan_file}\"{task_id_flag} --since \"{task_since}\"{exec_resume_wip_flag}",
+      "next_cmd": "\"{cli}\" next --workflow local --branch \"{plan_branch}\" --base \"{base_or_main}\" --plan \"{plan_file}\"{task_id_flag} --since \"{task_since}\"{tier_flag}{exec_resume_wip_flag}",
       "next": "{task_next}",
       "transitions": [
         { "trigger": "task_finished", "target": "check_plan_state" }
+      ]
+    },
+    "final_review": {
+      "description": "Run one holistic end-of-plan local review cycle over the full plan diff on the high tier (BS_REVIEWER_HIGH) before opening the final PR.",
+      "action": "run_workflow",
+      "rules_ref": "rules.md#final-review",
+      "next_cmd": "\"{cli}\" next --workflow local --branch \"{plan_branch}\" --base \"{base_or_main}\" --plan \"{plan_file}\" --tier high --fact final_review=true{exec_resume_wip_flag}",
+      "next": "{final_review_next}",
+      "transitions": [
+        { "trigger": "final_review_finished", "target": "check_plan_state" }
       ]
     },
     "finalize_plan": {

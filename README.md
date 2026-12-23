@@ -174,22 +174,27 @@ For everyday edits on your current branch with no clean-tree check or PR:
 Each role (implementer, reviewer, defect fixer) runs on a route: a provider and, optionally, a model and an effort, written `<provider>[:<model>][@<effort>]` (provider is `claude`, `agy`, `codex`, `pi`, or `host` for your current tool). Set the routes you want in `${XDG_CONFIG_HOME:-~/.config}/bootstrap/models.env`. `bs` reads it on every run, so changes apply without reinstalling:
 
 ```sh
+# low tier (default)
 BS_IMPLEMENTER="pi:strata/qwen4-iq3"
-BS_REVIEWER="claude:claude-sonnet-5-5"     # a second opinion from another model family
-BS_FIXER="claude:claude-opus-5-5"          # unset: the implementer's route
+BS_REVIEWER="pi:strata/qwen4-iq3"
+
+# high tier (--tier high, and automatic end-of-plan final review on default low-tier exec)
+BS_IMPLEMENTER_HIGH="claude:claude-opus-5-5"
+BS_REVIEWER_HIGH="claude:claude-opus-5-5"
 ```
 
-To set a role's effort, end its route with `@<effort>`: one of `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`, passed to providers that support it. Without it, a role runs at `high` (a fixer on the implementer's route does not take the implementer's effort):
+To set a role's effort, end its route with `@<effort>`: one of `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`, passed to providers that support it. Without it, a role runs at `high` (defect fix turns always run on the active tier's implementer, at `high` effort):
 
 ```sh
 BS_IMPLEMENTER="pi:strata/qwen4-iq3@high"
 ```
 
-A role you leave unset runs on your current tool with its current model. A route without a model uses that provider's own default. To change a route for one run, pass the same form as a flag:
+A role you leave unset runs on your current tool with its current model (and an unset `*_HIGH` key falls back to the low key). When `BS_REVIEWER_HIGH` is set, `/bs-run exec` on the default `low` tier automatically runs one end-of-plan holistic review cycle at `--tier high` over the full branch diff before opening the final PR (skipped when `BS_REVIEWER_HIGH` is unset or when running `/bs-run exec --tier high`). To switch tiers or routes for one run:
 
 ```text
+/bs-run exec --tier high
 /bs-run pr --reviewer agy:gemini-4-hydrogen Fix race condition in session cleanup
-/bs-review --reviewer claude:claude-sonnet-5-5
+/bs-review --tier high
 ```
 
 To check what each role will run, at what effort, and where that came from:
@@ -198,7 +203,7 @@ To check what each role will run, at what effort, and where that came from:
 bs models --host pi                       # add --reachable claude,pi to match a run
 ```
 
-It warns about settings `bs` no longer reads, Pi models missing from `~/.pi/agent/models.json`, and a reviewer that runs the same route as the implementer or fixer it reviews. Orchestrated runs (`/bs-run exec`, `/bs-run pr`, `/bs-run local`, and T3 Code `/bs-review`) require **T3 Code (`delegate_task`)**. Outside T3 Code, use `/bs-plan`, `/bs-task`, standalone `/bs-review`, and `/bs-probe`.
+It warns about settings `bs` no longer reads, Pi models missing from `~/.pi/agent/models.json`, and a reviewer that runs the same route as the implementer it reviews. Orchestrated runs (`/bs-run exec`, `/bs-run pr`, `/bs-run local`, and T3 Code `/bs-review`) require **T3 Code (`delegate_task`)**. Outside T3 Code, use `/bs-plan`, `/bs-task`, standalone `/bs-review`, and `/bs-probe`.
 
 A provider or model you asked for never swaps silently: if it is unavailable, the run stops and tells you. A reviewer from your `models.env` that is unreachable pauses the run for review instead.
 

@@ -21,9 +21,9 @@ Options:
   --host-model <model>       Active session model
   --reachable <csv>          Providers reachable via delegate_task (implies --has-delegate)
   --has-delegate             delegate_task is available
+  --tier <tier>              Model tier: low (default) | high
   --implementer <route>      Implementer route, <provider>[:<model>][@<effort>] (beats BS_IMPLEMENTER in models.env)
   --reviewer <route>         Reviewer route (beats BS_REVIEWER)
-  --fixer <route>            Defect fixer route (beats BS_FIXER; default: the implementer's)
   --branch <name>            Working branch for git/pr facts (default: current branch)
   --base <branch>            Base branch for git/pr facts (default: PR base or origin default)
   --since <rev>              Starting commit for git commits_ahead count
@@ -141,7 +141,7 @@ def evaluate_workflow(
                 host_model=opts.get("host_model", ""),
                 implementer=opts.get("implementer", "") or "",
                 reviewer=opts.get("reviewer", "") or "",
-                fixer=opts.get("fixer", "") or "",
+                tier=opts.get("tier", "") or "low",
                 has_delegate=bool(opts.get("has_delegate")),
                 reachable_csv=opts.get("reachable", ""),
             )
@@ -208,9 +208,9 @@ def cmd_next(args: list[str], json_mode: bool = False) -> int:
         "--host": "host",
         "--host-model": "host_model",
         "--reachable": "reachable",
+        "--tier": "tier",
         "--implementer": "implementer",
         "--reviewer": "reviewer",
-        "--fixer": "fixer",
         "--branch": "branch",
         "--base": "base",
         "--since": "since",

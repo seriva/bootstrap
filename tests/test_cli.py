@@ -1693,6 +1693,196 @@ class WorkflowEngineAndPromptTests(BsTestCase):
         self.assertEqual((e_t22["STATE"], e_t22["TASK_ID"], e_t22["RESUME"]), ("run_task", "2.2", "true"))
         self.assertIn(f'--since "{t21_head}" --fact resume_wip=true', e_t22["NEXT_CMD"])
 
+    def test_exec_final_review_cycle_before_finalize_plan(self) -> None:
+        self._init_bare_origin()
+        plan_rel = "plans/finrev-plan.md"
+        plan_file = os.path.join(self.repo, plan_rel)
+        os.makedirs(os.path.dirname(plan_file), exist_ok=True)
+        with open(plan_file, "w", encoding="utf-8") as f:
+            f.write(
+                "# Final Review Plan\n\n**Status:** Draft\n**Base branch:** main\n\n"
+                "## Implementation Tasks\n\n- [ ] Task 1.1: build feature\n"
+            )
+        self._git("add", plan_rel)
+        self._git("commit", "-q", "-m", "docs(finrev): add plan")
+        self._git("push", "-q", "origin", "main")
+
+        self.assertEqual(self._bs("plan", "branch", plan_rel).returncode, 0)
+        models_env = os.path.join(self.env["XDG_CONFIG_HOME"], "bootstrap", "models.env")
+        os.makedirs(os.path.dirname(models_env), exist_ok=True)
+        with open(models_env, "w", encoding="utf-8") as f:
+            f.write(
+                'BS_IMPLEMENTER="pi:strata/qwen4"\n'
+                'BS_REVIEWER="pi:strata/qwen4"\n'
+                'BS_IMPLEMENTER_HIGH="claude:claude-sonnet@high"\n'
+                'BS_REVIEWER_HIGH="claude:claude-opus@high"\n'
+            )
+
+        # Open plan with --tier high keeps --tier high in both NEXT_CMD and emitted RULES.
+        e_open_hi = json.loads(self._bs("--json", "next", "--workflow", "exec", "--tier", "high").stdout)
+        self.assertEqual(e_open_hi["STATE"], "run_task")
+        self.assertIn("--tier high", e_open_hi["NEXT_CMD"])
+        self.assertTrue(any("--tier high" in r and "--since" in r for r in e_open_hi["RULES"]), e_open_hi["RULES"])
+        self.assertTrue(any("next --workflow exec --tier high" in r for r in e_open_hi["RULES"]), e_open_hi["RULES"])
+
+        # Implement Task 1.1 and check it off; per-task review must still run before final_review.
+        self.commit_file(self.repo, "feat.py", "x = 1\n", "feat(finrev): task 1.1")
+        with open(plan_file, "w", encoding="utf-8") as f:
+            f.write(
+                "# Final Review Plan\n\n**Status:** In Progress\n**Base branch:** main\n\n"
+                "## Implementation Tasks\n\n- [x] Task 1.1: build feature\n"
+            )
+        self._git("add", plan_rel)
+        self._git("commit", "-q", "-m", "docs(finrev): check Task 1.1")
+
+        e_task = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
+        self.assertEqual((e_task["STATE"], e_task["TASK_ID"], e_task["RESUME"]), ("run_task", "1.1", "true"))
+
+        # Complete per-task review (plus a follow-ups commit so head_gated is false for HEAD).
+        self.commit_file(self.repo, "plans/follow-ups.md", "- item\n", "docs(finrev): record review follow-ups")
+        self.assertEqual(self._bs("verify", "mark-reviewed", "--branch", "feat/finrev").returncode, 0)
+
+        # Running exec with --tier high skips redundant final_review (tasks already ran on high tier).
+        e_high = json.loads(self._bs("--json", "next", "--workflow", "exec", "--tier", "high").stdout)
+        self.assertEqual(e_high["STATE"], "finalize_plan")
+        self.assertEqual(e_high["TIER"], "high")
+
+        # Default low-tier exec routes to final_review at --tier high over the full branch diff.
+        e_fin = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
+        self.assertEqual(e_fin["STATE"], "final_review")
+        self.assertEqual(e_fin["TIER"], "low")
+        self.assertEqual(e_fin["FINAL_REVIEWER"], "claude:claude-opus@high")
+        self.assertIn("--tier high --fact final_review=true", e_fin["NEXT_CMD"])
+        self.assertNotIn("--since", e_fin["NEXT_CMD"])
+
+        # Driving local with --tier high --fact final_review=true skips head_unverified and dispatches Pass 1 to BS_REVIEWER_HIGH.
+        l_p1 = json.loads(
+            self._bs(
+                "--json", "next", "--workflow", "local",
+                "--branch", "feat/finrev", "--base", "main", "--plan", plan_rel,
+                "--host", "pi", "--reachable", "pi,claude", "--tier", "high",
+                "--fact", "final_review=true",
+            ).stdout
+        )
+        self.assertEqual(l_p1["STATE"], "pass1_review")
+        self.assertEqual((l_p1["PROVIDER"], l_p1["MODEL"]), ("claude", "claude-opus"))
+        self.assertIn("git diff origin/main...HEAD", l_p1["NEXT_CMD"])
+
+        # Pass 1 needs-fix -> fix_turn dispatches to BS_IMPLEMENTER_HIGH (fixer = active tier's implementer).
+        l_fix = json.loads(
+            self._bs(
+                "--json", "next", "--workflow", "local",
+                "--branch", "feat/finrev", "--base", "main", "--plan", plan_rel,
+                "--host", "pi", "--reachable", "pi,claude", "--tier", "high",
+                "--fact", "final_review=true", "--fact", "review_status=needs-fix",
+            ).stdout
+        )
+        self.assertEqual(l_fix["STATE"], "fix_turn")
+        self.assertEqual((l_fix["PROVIDER"], l_fix["MODEL"]), ("claude", "claude-sonnet"))
+
+        # Interrupted fixer WIP during final_review resumes directly into final_review -> fix_turn.
+        with open(os.path.join(self.repo, "feat.py"), "w", encoding="utf-8") as f:
+            f.write("x = 2\n")
+        e_dirty = json.loads(self._bs("--json", "next", "--workflow", "exec", "--fact", "resume_wip=true").stdout)
+        self.assertEqual((e_dirty["STATE"], e_dirty["RESUME"]), ("final_review", "true"))
+        l_res = json.loads(
+            self._bs(
+                "--json", "next", "--workflow", "local",
+                "--branch", "feat/finrev", "--base", "main", "--plan", plan_rel,
+                "--host", "pi", "--reachable", "pi,claude", "--tier", "high",
+                "--fact", "final_review=true", "--fact", "resume_wip=true",
+            ).stdout
+        )
+        self.assertEqual(l_res["STATE"], "fix_turn")
+        # resume_wip=implementer during final_review stops in dirty_unresumable (never emits broken prompt implementer).
+        l_bad_wip = json.loads(
+            self._bs(
+                "--json", "next", "--workflow", "local",
+                "--branch", "feat/finrev", "--base", "main", "--plan", plan_rel,
+                "--host", "pi", "--reachable", "pi,claude", "--tier", "high",
+                "--fact", "final_review=true", "--fact", "resume_wip=implementer",
+            ).stdout
+        )
+        self.assertEqual(l_bad_wip["STATE"], "dirty_unresumable")
+        self.assertIn("resume_wip=fixer", l_bad_wip["next"])
+
+        # Commit fix: fix_head_unverified must still enforce verify_commits before Pass 2!
+        self._git("add", "feat.py")
+        self._git("commit", "-q", "-m", "fix(finrev): address final review finding")
+        fix_sha = self._git("rev-parse", "--short", "HEAD")
+        l_ver = json.loads(
+            self._bs(
+                "--json", "next", "--workflow", "local",
+                "--branch", "feat/finrev", "--base", "main", "--plan", plan_rel,
+                "--host", "pi", "--reachable", "pi,claude", "--tier", "high",
+                "--fact", "final_review=true", "--fact", "fix_used=true", "--fact", f"fix_shas={fix_sha}",
+            ).stdout
+        )
+        self.assertEqual(l_ver["STATE"], "verify_commits")
+        self.assertEqual(l_ver["VERIFY_ROLE"], "fixer")
+
+        # Mark gated -> Pass 2 -> clean -> done instructs verify mark-final-reviewed.
+        self.assertEqual(self._bs("verify", "mark-gated", "--branch", "feat/finrev").returncode, 0)
+        l_p2 = json.loads(
+            self._bs(
+                "--json", "next", "--workflow", "local",
+                "--branch", "feat/finrev", "--base", "main", "--plan", plan_rel,
+                "--host", "pi", "--reachable", "pi,claude", "--tier", "high",
+                "--fact", "final_review=true", "--fact", "fix_used=true", "--fact", f"fix_shas={fix_sha}",
+            ).stdout
+        )
+        self.assertEqual(l_p2["STATE"], "pass2_review")
+        self.assertEqual((l_p2["PROVIDER"], l_p2["MODEL"]), ("claude", "claude-opus"))
+
+        l_done = json.loads(
+            self._bs(
+                "--json", "next", "--workflow", "local",
+                "--branch", "feat/finrev", "--base", "main", "--plan", plan_rel,
+                "--host", "pi", "--reachable", "pi,claude", "--tier", "high",
+                "--fact", "final_review=true", "--fact", "fix_used=true", "--fact", f"fix_shas={fix_sha}",
+                "--fact", "pass2_status=clean",
+            ).stdout
+        )
+        self.assertEqual(l_done["STATE"], "done")
+        self.assertIn("verify mark-final-reviewed", l_done["next"])
+
+        # Even if restarted before mark-final-reviewed, exec still resumes final_review (never per-task run_task).
+        e_still = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
+        self.assertEqual(e_still["STATE"], "final_review")
+
+        # Mark final reviewed -> exec advances to finalize_plan!
+        mfr = self._bs("verify", "mark-final-reviewed", "--branch", "feat/finrev")
+        self.assertEqual(mfr.returncode, 0, mfr.stderr)
+        self.assertIn("FINAL_REVIEWED=true", mfr.stdout)
+        e_done = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
+        self.assertEqual(e_done["STATE"], "finalize_plan")
+
+        # Base-branch sync merge in finalize_plan must NOT invalidate final_reviewed_head and retrigger final_review.
+        self._git("checkout", "-q", "main")
+        self.commit_file(self.repo, "upstream.txt", "sync\n", "docs: advance main")
+        self._git("push", "-q", "origin", "main")
+        self._git("checkout", "-q", "feat/finrev")
+        self._git("merge", "-q", "--no-edit", "origin/main")
+        e_synced = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
+        self.assertEqual(e_synced["STATE"], "finalize_plan")
+
+        # A finishing plan branch with 0 commits ahead of origin/main goes straight to finalize_plan (never final_review -> implement).
+        self._git("checkout", "-q", "main")
+        self._git("merge", "-q", "--ff-only", "feat/finrev")
+        self._git("push", "-q", "origin", "main")
+        self._git("checkout", "-q", "feat/finrev")
+        e_zero = json.loads(self._bs("--json", "next", "--workflow", "exec").stdout)
+        self.assertEqual(e_zero["STATE"], "finalize_plan")
+        l_zero = json.loads(
+            self._bs(
+                "--json", "next", "--workflow", "local",
+                "--branch", "feat/finrev", "--base", "main", "--plan", plan_rel,
+                "--host", "pi", "--reachable", "pi,claude", "--tier", "high",
+                "--fact", "final_review=true",
+            ).stdout
+        )
+        self.assertEqual(l_zero["STATE"], "done")
+
 
 if __name__ == "__main__":
     unittest.main()

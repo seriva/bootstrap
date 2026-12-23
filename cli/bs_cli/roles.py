@@ -1,10 +1,11 @@
 """Role routing (`bs role resolve`) and the model settings report (`bs models`).
 
-Each role (implementer, reviewer, fixer) runs on a route, `<provider>[:<model>][@<effort>]`. Its flag wins, then its key in
-the user's models.env (BS_IMPLEMENTER, BS_REVIEWER, BS_FIXER), else the host tool with its current model; an
-unset fixer runs the implementer's provider and model. A route without a model runs that provider's own default
-("none"). A route without an effort runs at high effort (a fixer on the implementer's route never takes the
-implementer's effort)."""
+Each role runs on a route, `<provider>[:<model>][@<effort>]`, in either the `low` (default) or `high` tier
+(`--tier low|high`). Explicit role flags (`--implementer`, `--reviewer`) win, then the tier's keys in models.env
+(low: BS_IMPLEMENTER, BS_REVIEWER; high: BS_IMPLEMENTER_HIGH, BS_REVIEWER_HIGH, falling back to the low keys), else
+the host tool with its current model. `fixer` routes to the active tier's `implementer` (provider and model, without
+borrowing its effort). A route without a model runs that provider's own default ("none"). A route without an effort
+runs at high effort."""
 
 from __future__ import annotations
 
@@ -18,13 +19,13 @@ Usage: bs role resolve --host <provider> --role <role> [options]
   --host <provider>          Host provider: claude, agy, codex, pi, or host
   --host-model <model>       The host tool's current model, for roles that run on the host
   --role <role>              implementer | fixer | reviewer
+  --tier <tier>              Model tier: low (default) | high
   --implementer <route>      Implementer route, <provider>[:<model>][@<effort>] (provider: claude|agy|codex|pi|host;
                              effort: off|minimal|low|medium|high|xhigh|max)
   --reviewer <route>         Reviewer route
-  --fixer <route>            Defect fixer route (default: the implementer's)
   --has-delegate             Orchestrator delegate_task is available
   --reachable <csv>          Providers reachable via delegate_task (implies --has-delegate)
-Flags win over BS_IMPLEMENTER, BS_REVIEWER, and BS_FIXER in your models.env (`bs models` shows them).
+Flags win over BS_IMPLEMENTER, BS_REVIEWER, BS_IMPLEMENTER_HIGH, and BS_REVIEWER_HIGH in your models.env (`bs models` shows them).
 EFFORT is the route's @<effort>, else high.
 Prints KEY=value lines: PROVIDER, VIA, MODEL, EFFORT, ON_UNAVAILABLE, NOTE.
   VIA            delegate_task | pending-review
@@ -36,8 +37,8 @@ On a non-zero exit, the last stderr line is "next: <action>" for the caller."""
 _ROLE_NEXT_USAGE = "fix the call (bs role resolve --host <provider> --role <role> ...), then retry"
 
 _MODELS_USAGE = """\
-Usage: bs models [--host <provider>] [--host-model <model>] [--reachable <csv>]
-                 [--implementer <route>] [--reviewer <route>] [--fixer <route>]
+Usage: bs models [--host <provider>] [--host-model <model>] [--reachable <csv>] [--tier <low|high>]
+                 [--implementer <route>] [--reviewer <route>]
 Shows your model settings (${XDG_CONFIG_HOME:-~/.config}/bootstrap/models.env, read on every run) and, with
 --host, the route and effort each role resolves to and where the route came from. Without --reachable, every provider counts as
 reachable. Warns about leftover settings bs no longer reads, Pi models that ~/.pi/agent/models.json does not
@@ -48,18 +49,26 @@ On a non-zero exit, the last stderr line is "next: <action>" for the caller."""
 _MODELS_NEXT_USAGE = "fix the call (bs models [--host <provider>] ...), then retry"
 
 _VALID_PROVIDERS = set(PROVIDERS) | {"host"}
-_VALID_ROLES = {"implementer", "fixer", "reviewer"}
+_VALID_ROLES = ("implementer", "reviewer", "fixer")
+_VALID_TIERS = ("low", "high")
 _REACHABLE_ALIASES = {
     "claudeAgent": "claude",
     "antigravity": "agy",
     "openai": "codex",
     "codexAgent": "codex",
 }
-# role -> (flag, models.env key)
-_SLOTS = {"implementer": ("--implementer", "BS_IMPLEMENTER"), "reviewer": ("--reviewer", "BS_REVIEWER"), "fixer": ("--fixer", "BS_FIXER")}
+# role -> (flag, low models.env key)
+_SLOTS = {
+    "implementer": ("--implementer", "BS_IMPLEMENTER"),
+    "reviewer": ("--reviewer", "BS_REVIEWER"),
+}
+_HIGH_KEYS = {
+    "implementer": "BS_IMPLEMENTER_HIGH",
+    "reviewer": "BS_REVIEWER_HIGH",
+}
 _DEFAULT_EFFORT = "high"
 _EFFORTS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
-_KEYS = tuple(key for _, key in _SLOTS.values())
+_KEYS = ("BS_IMPLEMENTER", "BS_REVIEWER", "BS_IMPLEMENTER_HIGH", "BS_REVIEWER_HIGH")
 _ROUTE_FORM = "<provider>[:<model>][@<effort>]"
 
 
@@ -91,6 +100,25 @@ def parse_route(value: str, where: str, fix: str) -> tuple[str, str, str]:
     return provider, model or "none", effort
 
 
+def parse_tier(value: str, where: str = "--tier") -> str:
+    """Validate `--tier` (`low` or `high`; empty defaults to `low`)."""
+    t = (value or "").strip().lower() or "low"
+    if t not in _VALID_TIERS:
+        raise BsError(2, f'bs: {where}="{value}" is unknown (expected low or high)', f"fix {where} to low or high, then retry")
+    return t
+
+
+def high_reviewer_route() -> str:
+    """Return validated BS_REVIEWER_HIGH from models.env, or "" when unset."""
+    models, sources = load_models()
+    raw = models.get("BS_REVIEWER_HIGH", "").strip()
+    if not raw:
+        return ""
+    src = sources.get("BS_REVIEWER_HIGH", "models.env")
+    parse_route(raw, f"BS_REVIEWER_HIGH in {src}", f"fix BS_REVIEWER_HIGH in {src} as {_ROUTE_FORM}, then retry")
+    return raw
+
+
 def _route(
     host: str,
     role: str,
@@ -98,30 +126,41 @@ def _route(
     flags: dict[str, str] | None = None,
     has_delegate: bool = False,
     reachable_csv: str = "",
+    tier: str = "low",
 ) -> tuple[dict[str, str], str]:
     """Resolve a role's route; also returns where it came from (a flag, a models.env key, or "host")."""
     if not host or host not in _VALID_PROVIDERS or role not in _VALID_ROLES:
         raise BsError(2, _ROLE_USAGE, _ROLE_NEXT_USAGE)
+    tier = parse_tier(tier)
     flags = flags or {}
     models, sources = load_models()
     if reachable_csv:
         has_delegate = True
 
-    def slot(name: str) -> tuple[str, str, str, str]:
-        """(provider, model, effort, source) for one role slot: its flag, else its models.env key, else empty."""
-        flag, key = _SLOTS[name]
-        if flags.get(name):
-            return (*parse_route(flags[name], flag, f"fix {flag} as {_ROUTE_FORM}, then retry"), flag)
+    def env_slot(key: str) -> tuple[str, str, str, str]:
         if models.get(key, "").strip():
             src = sources.get(key, "models.env")
             return (*parse_route(models[key], f"{key} in {src}", f"fix {key} in {src} as {_ROUTE_FORM}, then retry"), key)
         return "", "", "", ""
 
-    provider, model, effort, source = slot(role)
-    if not provider and role == "fixer":
-        # The fixer borrows the implementer's provider and model, not its effort.
+    def slot(name: str) -> tuple[str, str, str, str]:
+        """(provider, model, effort, source) for one role slot: its flag, else high key (when tier=high), else low key."""
+        flag, key = _SLOTS[name]
+        if flags.get(name):
+            return (*parse_route(flags[name], flag, f"fix {flag} as {_ROUTE_FORM}, then retry"), flag)
+        if tier == "high" and name in _HIGH_KEYS:
+            res = env_slot(_HIGH_KEYS[name])
+            if res[0]:
+                return res
+        return env_slot(key)
+
+    if role == "fixer":
+        # Fixer follows the active tier's implementer (provider and model, never its effort).
         provider, model, _, source = slot("implementer")
+        effort = ""
         source = f"{source} (implementer)" if source else ""
+    else:
+        provider, model, effort, source = slot(role)
     if not provider:
         provider, model, source = host, "none", "host"
     effort = effort or _DEFAULT_EFFORT
@@ -180,13 +219,16 @@ def resolve_role_spec(
     host_model: str = "",
     implementer: str = "",
     reviewer: str = "",
-    fixer: str = "",
+    tier: str = "low",
     has_delegate: bool = False,
     reachable_csv: str = "",
 ) -> dict[str, str]:
     """Compute provider, dispatch mechanism, model, effort, and fallback policy for a role."""
-    flags = {"implementer": implementer, "reviewer": reviewer, "fixer": fixer}
-    route, _ = _route(host, role, host_model, flags, has_delegate, reachable_csv)
+    flags = {
+        "implementer": implementer,
+        "reviewer": reviewer,
+    }
+    route, _ = _route(host, role, host_model, flags, has_delegate, reachable_csv, tier=tier)
     return route
 
 
@@ -208,13 +250,19 @@ def _pi_catalog() -> tuple[str, dict[str, list[str]]]:
     }
 
 
-def model_warnings(models: dict[str, str], routes: dict[str, dict[str, str]] | None = None) -> list[str]:
+def model_warnings(
+    models: dict[str, str],
+    routes: dict[str, dict[str, str]] | None = None,
+    high_routes: dict[str, dict[str, str]] | None = None,
+    tier: str = "low",
+) -> list[str]:
     """Warnings about the user's settings: keys bs no longer reads, Pi models Pi does not define, and a reviewer
     on the same route as the work it reviews. Pi's built-in providers are not in its models.json, so only models
     of the custom providers listed there are checked."""
     routes = routes or {}
+    high_routes = high_routes or {}
     warnings = [
-        f"{key} is no longer read: name the model in BS_IMPLEMENTER, BS_REVIEWER, or BS_FIXER instead"
+        f"{key} is no longer read: name the model in BS_IMPLEMENTER, BS_REVIEWER, BS_IMPLEMENTER_HIGH, or BS_REVIEWER_HIGH instead"
         for key in sorted(models)
         if key.startswith("BS_") and key not in _KEYS
     ]
@@ -229,6 +277,7 @@ def model_warnings(models: dict[str, str], routes: dict[str, dict[str, str]] | N
 
     candidates = [(key, split_effort(models.get(key, ""))[0]) for key in _KEYS]
     candidates += [(f"{role} route", f"{r['PROVIDER']}:{r['MODEL']}") for role, r in routes.items() if "MODEL" in r]
+    candidates += [(f"high {role} route", f"{r['PROVIDER']}:{r['MODEL']}") for role, r in high_routes.items() if "MODEL" in r]
     seen: set[str] = set()
     for label, value in candidates:
         provider, _, model = value.partition(":")
@@ -241,19 +290,26 @@ def model_warnings(models: dict[str, str], routes: dict[str, dict[str, str]] | N
         warnings.append(f'{label} "{value}": Pi provider "{prefix}" has no model "{model_id}" in {path} (it has: {have})')
 
     reviewer = routes.get("reviewer", {})
-    for writer, when in (("implementer", "pass 1"), ("fixer", "pass 2")):
-        other = routes.get(writer, {})
-        if reviewer.get("VIA") == other.get("VIA") == "delegate_task" and (reviewer["PROVIDER"], reviewer["MODEL"]) == (other["PROVIDER"], other["MODEL"]):
-            warnings.append(
-                f"reviewer and {writer} both run {other['PROVIDER']}:{other['MODEL']}: {when} is reviewed by the model "
-                "that wrote it (fresh context, no second opinion); set BS_REVIEWER to another model"
-            )
+    impl = routes.get("implementer", {})
+    if reviewer.get("VIA") == impl.get("VIA") == "delegate_task" and (reviewer["PROVIDER"], reviewer["MODEL"]) == (impl["PROVIDER"], impl["MODEL"]):
+        rev_key = "BS_REVIEWER_HIGH" if tier == "high" else "BS_REVIEWER"
+        warnings.append(
+            f"reviewer and implementer both run {impl['PROVIDER']}:{impl['MODEL']}: work is reviewed by the model "
+            f"that wrote it (fresh context, no second opinion); set {rev_key} to another model"
+        )
+    hi_rev = high_routes.get("reviewer", {})
+    hi_impl = high_routes.get("implementer", {})
+    if hi_rev.get("VIA") == hi_impl.get("VIA") == "delegate_task" and (hi_rev["PROVIDER"], hi_rev["MODEL"]) == (hi_impl["PROVIDER"], hi_impl["MODEL"]):
+        warnings.append(
+            f"high-tier reviewer and implementer both run {hi_impl['PROVIDER']}:{hi_impl['MODEL']}: high-tier work is reviewed by the model "
+            "that wrote it (fresh context, no second opinion); set BS_REVIEWER_HIGH to another model"
+        )
     return warnings
 
 
 def _role_parser(usage: str, next_usage: str, prefix: str = "") -> BsParser:
     parser = BsParser(usage, next_usage, prefix=prefix)
-    for flag in ("--host", "--host-model", "--implementer", "--reviewer", "--fixer", "--reachable"):
+    for flag in ("--host", "--host-model", "--tier", "--implementer", "--reviewer", "--reachable"):
         parser.add_argument(flag, default="")
     return parser
 
@@ -272,7 +328,7 @@ def cmd_role(args: list[str], json_mode: bool = False) -> int:
         host_model=opts.host_model,
         implementer=opts.implementer,
         reviewer=opts.reviewer,
-        fixer=opts.fixer,
+        tier=opts.tier or "low",
         has_delegate=opts.has_delegate,
         reachable_csv=opts.reachable,
     )
@@ -287,6 +343,7 @@ def cmd_models(args: list[str], json_mode: bool = False) -> int:
     opts, _ = _role_parser(_MODELS_USAGE, _MODELS_NEXT_USAGE, prefix="bs models").parse(args)
     if opts.host and opts.host not in _VALID_PROVIDERS:
         raise BsError(2, f"bs models: unknown --host {opts.host}\n{_MODELS_USAGE}", _MODELS_NEXT_USAGE)
+    tier = parse_tier(opts.tier)
 
     models, sources = load_models()
     for key in _KEYS:
@@ -295,36 +352,62 @@ def cmd_models(args: list[str], json_mode: bool = False) -> int:
             parse_route(models[key], f"{key} in {src}", f"fix {key} in {src} as {_ROUTE_FORM}, then retry")
 
     routes: dict[str, dict[str, str]] = {}
+    high_routes: dict[str, dict[str, str]] = {}
     reachable = opts.reachable or ",".join(PROVIDERS)
+    has_high_keys = bool(models.get("BS_IMPLEMENTER_HIGH", "").strip() or models.get("BS_REVIEWER_HIGH", "").strip())
     if opts.host:
-        flags = {"implementer": opts.implementer, "reviewer": opts.reviewer, "fixer": opts.fixer}
-        for role in _SLOTS:
+        flags = {
+            "implementer": opts.implementer,
+            "reviewer": opts.reviewer,
+        }
+        for role in _VALID_ROLES:
             try:
-                route, source = _route(opts.host, role, opts.host_model, flags, True, reachable)
+                route, source = _route(opts.host, role, opts.host_model, flags, True, reachable, tier=tier)
                 routes[role] = {**route, "FROM": source}
             except BsError as err:
                 if err.code != 3:
                     raise
                 routes[role] = {"ERROR": err.message}
-    warnings = model_warnings(models, routes)
+        if tier == "low" and has_high_keys:
+            for role in _VALID_ROLES:
+                try:
+                    # Preview high tier without low-tier CLI overrides (matching exec's final_review).
+                    route, source = _route(opts.host, role, opts.host_model, {}, True, reachable, tier="high")
+                    high_routes[role] = {**route, "FROM": source}
+                except BsError as err:
+                    if err.code != 3:
+                        raise
+                    high_routes[role] = {"ERROR": err.message}
+    warnings = model_warnings(models, routes, high_routes, tier=tier)
 
     settings = {key: models.get(key, "") for key in _KEYS}
     files = sorted(set(sources.values()))
     if json_mode:
-        print_json({"files": files, "settings": settings, "routes": routes, "warnings": warnings})
+        payload: dict[str, object] = {"files": files, "tier": tier, "settings": settings, "routes": routes, "warnings": warnings}
+        if high_routes:
+            payload["high_routes"] = high_routes
+        print_json(payload)
         return 0
 
     print(f"Settings ({', '.join(files) or f'{user_models_env()}, not created yet'}):")
     for key, value in settings.items():
-        print(f"  {key:<14}  {value or '(unset)'}")
+        print(f"  {key:<20}  {value or '(unset)'}")
     if routes:
-        print(f"Roles (host {opts.host}; reachable: {reachable}):")
+        print(f"Roles (host {opts.host}, tier {tier}; reachable: {reachable}):")
         for role, r in routes.items():
             if "ERROR" in r:
                 print(f"  {role:<11}  {r['ERROR']}")
             else:
                 note = "" if r["NOTE"] == "none" else f"  note: {r['NOTE']}"
                 print(f"  {role:<11}  {r['PROVIDER']}:{r['MODEL']}  effort {r['EFFORT']}  (from {r['FROM']}){note}")
+        if high_routes:
+            print("High tier (--tier high / end-of-plan final review):")
+            for role, r in high_routes.items():
+                if "ERROR" in r:
+                    print(f"  {role:<11}  {r['ERROR']}")
+                else:
+                    note = "" if r["NOTE"] == "none" else f"  note: {r['NOTE']}"
+                    print(f"  {role:<11}  {r['PROVIDER']}:{r['MODEL']}  effort {r['EFFORT']}  (from {r['FROM']}){note}")
     else:
         print("Pass --host <provider> to see each role's route.")
     for warning in warnings:

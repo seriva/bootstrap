@@ -101,6 +101,20 @@ def mark_reviewed(repo_path: str, branch: str, head_sha: str) -> None:
     )
 
 
+def mark_final_reviewed(repo_path: str, branch: str, head_sha: str) -> None:
+    """Record that the full branch up to head_sha passed the end-of-plan final review."""
+    _save_checkpoint(
+        repo_path,
+        branch,
+        {
+            "reviewed_head": head_sha,
+            "final_reviewed_head": head_sha,
+            "blocked_head": "",
+            "blocked_reason": "",
+        },
+    )
+
+
 def mark_blocked(repo_path: str, branch: str, head_sha: str, reason: str = "BLOCKED_BY_DEFECTS") -> None:
     """Record that review stopped blocked at head_sha without advancing reviewed_head."""
     _save_checkpoint(

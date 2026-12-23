@@ -68,7 +68,7 @@ class InstallTests(BsTestCase):
             env["PATH"] = path
         if seed:
             # The user's own role settings, read by the installed bs on every run.
-            self.write(f"{home}/.config/bootstrap/models.env", 'BS_IMPLEMENTER="codex:override-model"\nBS_FIXER="agy:override-fix"\n')
+            self.write(f"{home}/.config/bootstrap/models.env", 'BS_IMPLEMENTER="codex:override-model"\nBS_REVIEWER_HIGH="agy:override-high"\n')
             # Leftovers of an earlier install next to the user's own entries.
             for d in (".claude/skills/bs-dropped", ".claude/skills/own-skill", ".pi/agent/skills/bs-dropped", ".local/share/bootstrap/flows/stale-flow"):
                 os.makedirs(f"{home}/{d}")
@@ -145,7 +145,7 @@ class InstallTests(BsTestCase):
 
         self.assertEqual(subprocess.run([bs, "schema", "--validate"], env=env, capture_output=True).returncode, 0)
         self.assertIn("MODEL=override-model", resolve("--host", "claude", "--role", "implementer", "--reachable", "codex"))
-        self.assertIn("MODEL=override-fix", resolve("--host", "claude", "--role", "fixer", "--reachable", "agy"))
+        self.assertIn("MODEL=override-high", resolve("--host", "claude", "--role", "reviewer", "--tier", "high", "--reachable", "agy"))
         # A changed user file applies on the next run, without reinstalling.
         config = self.mkdtemp("config.")
         self.write(os.path.join(config, "bootstrap", "models.env"), 'BS_IMPLEMENTER="codex:edited-model"\n')

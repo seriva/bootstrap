@@ -12,6 +12,7 @@ _VERIFY_USAGE = """\
 Usage: bs verify commits --branch <working-branch> --base <base-branch> --role <implementer|fixer> [options]
        bs verify mark-gated --branch <working-branch>     (records orchestrator gate pass for HEAD)
        bs verify mark-reviewed --branch <working-branch> [--head <rev>]  (records task review pass for HEAD or committed ancestor)
+       bs verify mark-final-reviewed --branch <working-branch> [--head <rev>]  (records end-of-plan final review pass)
        bs verify mark-blocked --branch <working-branch> [--reason <text>]  (records blocked review at HEAD)
   --branch <name>       Expected current branch (HEAD)
   --base <branch>       Base branch or ref (checked as origin/<branch>, or literal ref/SHA if it already exists)
@@ -94,7 +95,7 @@ def cmd_verify(args: list[str], json_mode: bool = False) -> int:
             print(f"BRANCH={branch}\nHEAD={head_full[:7]}\nGATE=orchestrator-full-gate")
         return 0
 
-    if sub == "mark-reviewed":
+    if sub in ("mark-reviewed", "mark-final-reviewed"):
         parser.add_argument("--head", default="")
         opts, _ = parser.parse(rest)
         branch = opts.branch
@@ -120,11 +121,18 @@ def cmd_verify(args: list[str], json_mode: bool = False) -> int:
         else:
             _check_clean_branch(top, branch)
             head_full = run_git(["rev-parse", "HEAD"], cwd=top).stdout.strip()
-        state_cache.mark_reviewed(top, branch, head_full)
-        if json_mode:
-            print_json({"branch": branch, "head": head_full, "reviewed": True})
+        if sub == "mark-final-reviewed":
+            state_cache.mark_final_reviewed(top, branch, head_full)
+            if json_mode:
+                print_json({"branch": branch, "head": head_full, "final_reviewed": True})
+            else:
+                print(f"BRANCH={branch}\nHEAD={head_full[:7]}\nFINAL_REVIEWED=true")
         else:
-            print(f"BRANCH={branch}\nHEAD={head_full[:7]}\nREVIEWED=true")
+            state_cache.mark_reviewed(top, branch, head_full)
+            if json_mode:
+                print_json({"branch": branch, "head": head_full, "reviewed": True})
+            else:
+                print(f"BRANCH={branch}\nHEAD={head_full[:7]}\nREVIEWED=true")
         return 0
 
     if sub == "mark-blocked":

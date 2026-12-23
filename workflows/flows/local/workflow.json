@@ -51,6 +51,14 @@
           "when": { "dirty": true, "resume_wip_mode": "fixer" }
         },
         {
+          "trigger": "resume_wip_implementer_in_final_review",
+          "target": "dirty_unresumable",
+          "when": { "dirty": true, "resume_wip_mode": "implementer", "final_review": true },
+          "set": {
+            "unresumable_next": "end-of-plan final review on `{branch}` has no Implementer task; re-run with `--fact resume_wip=fixer` (or `--fact resume_wip=true`) if a Defect Fixer stopped mid-fix, or clean the working tree"
+          }
+        },
+        {
           "trigger": "resume_wip_implementer",
           "target": "implement",
           "when": { "dirty": true, "resume_wip_mode": "implementer" }
@@ -71,6 +79,11 @@
           "when": { "dirty": true, "resume_wip_mode": "auto", "review_status": "needs-fix" }
         },
         {
+          "trigger": "resume_wip_final_review_fixer",
+          "target": "fix_turn",
+          "when": { "dirty": true, "resume_wip_mode": "auto", "final_review": true }
+        },
+        {
           "trigger": "resume_wip_auto_ambiguous",
           "target": "ask_resume_role",
           "when": { "dirty": true, "resume_wip_mode": "auto" }
@@ -79,6 +92,12 @@
           "trigger": "on_base_branch",
           "target": "create_branch",
           "when": { "on_base_branch": true }
+        },
+        {
+          "trigger": "final_review_no_commits",
+          "target": "done",
+          "when": { "final_review": true, "commits_ahead": { "eq": 0 } },
+          "set": { "REVIEW_STATUS": "PASSED" }
         },
         {
           "trigger": "no_commits",
@@ -94,7 +113,7 @@
         {
           "trigger": "head_unverified",
           "target": "verify_commits",
-          "when": { "head_gated": false },
+          "when": { "head_gated": false, "final_review": false },
           "set": { "verify_role": "implementer" }
         },
         {
@@ -318,7 +337,7 @@
       "description": "Local implementation, verification gate, and fresh review completed.",
       "action": "stop",
       "terminal": true,
-      "next": "run `\"{cli}\" review followups \"{branch}\" <reply.md>...` with every review reply and, if it added any, commit `docs(<scope>): record review follow-ups` via `\"{cli}\" commit`; then run `\"{cli}\" verify mark-reviewed --branch \"{branch}\"` and report verified local branch `{branch}`, the review verdict, and the follow-ups recorded (never push or open a PR; for another task on this branch pass `--fact since={head_short}` or start a fresh branch from `{base}`)"
+      "next": "run `\"{cli}\" review followups \"{branch}\" <reply.md>...` with every review reply and, if it added any, commit `docs(<scope>): record review follow-ups` via `\"{cli}\" commit`; then run `\"{cli}\" verify {mark_reviewed_cmd} --branch \"{branch}\"` and report verified local branch `{branch}`, the review verdict, and the follow-ups recorded (never push or open a PR; for another task on this branch pass `--fact since={head_short}` or start a fresh branch from `{base}`)"
     },
     "blocked_by_defects": {
       "description": "Stopped locally due to unresolved defects or red gate.",

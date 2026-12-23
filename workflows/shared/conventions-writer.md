@@ -68,5 +68,5 @@ How a task is implemented (`/bs-task`, `Implementer`, `Defect Fixer`):
    - Standalone: only the files the task needed (`plans/follow-ups.md` for its **Side sightings** (conventions-core)).
    - `Defect Fixer`: the files the findings or their shared mechanism need, plus tests and the **People docs** (conventions-core) files its change needs.
 4. **Subject** (`bs commit` rejects one over 72 chars; shorten only the `<summary>`):
-   - Plan task: `feat(<plan-slug>): <summary> (Task <id>)`.
+   - Plan task: `feat(<plan-slug>): [<id>] <summary>`.
    - Standalone task: `<type>[(<scope>)]: <summary>`, scope per **Commits & PR Titles** (AGENTS.md).
