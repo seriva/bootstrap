@@ -41,13 +41,14 @@ Invoking `/bs-plan` authorizes inspecting code, running non-destructive probes a
 2. **Implementation Tasks (The Task Contract)**:
    - **1 Task = 1 `/bs-run local` Run**: 1 fresh implementer worker, 1 atomic commit, and 1 focused 2-pass local review on `feat/<plan-slug>`. All tasks land together in 1 final PR with 1 Full gate and CI run at plan end.
    - **Flat task list**: write `- [ ] Task 1: ...`, `- [ ] Task 2: ...` in execution order under `## Implementation Tasks` (optional `### <Group>` headings are purely cosmetic for readability).
-   - **Scope & size (small-model budget)**:
-     - **Task ceilings**: **1–3 exact source files** (+1–2 test files; **no globs** in `Files:`), **≤150 changed lines** (add+del) or **≤40 edit sites**, and **1 concern** (never mix new API design with caller migration or bundle unrelated roots). Split >1,000-LOC files by function/section group with exact anchors.
-     - **Plan size**: 5–12 tasks (hard max 15). **Never widen tasks to fit under 15**—split into sequential plans linked via `**Related:**` and `plans/roadmap.md`.
-     - **Cross-cutting refactors (>3 files)**: use **Add → Shim/Dual-write → Migrate (≤3 files / ≤40 sites per task) → Drop**; bundle a breaking change with its migrations only inside task ceilings.
+   - **Scope & size**:
+     - **1 concern per task**: never mix API design with unrelated roots; exact paths in `Files:` (no lazy globs).
+     - **Size by complexity & tier**: *new logic* (`low` tier): **1–3 source files** (+tests), **~100–200 net logic LOC** (`high` tier: 3–6 files / ~300–400 LOC). *Mechanical transforms or pure data* (param threading, oracle-verified migrations, static tables, test retirement): **1 cohesive module/layer**—no arbitrary mid-file splits or multi-PR churn.
+     - **Plan size**: 5–12 tasks (hard max 15); split larger efforts into sequential plans via `**Related:**` and `plans/roadmap.md`.
+     - **Cross-cutting refactors**: **Add → Shim/Dual-write → Migrate (per module/layer) → Drop** when one commit breaks tests or grows unreviewable; otherwise keep breaking changes atomic with their migrations.
      - Fold user-facing doc updates into the behaviour-changing task.
    - **Ordering**: put prerequisite work first so later tasks never rewrite earlier test assertions.
-   - **Self-contained tasks**: each uses the template's `Files:` / `Spec:` / `Test:` / `Done when:` and is 1 atomic commit passing `Test:` and the commit hook. Put exact signatures, data shapes, line/function anchors, edge cases, and non-goals in `Spec:` so a small worker neither re-discovers the repo nor invents names.
+   - **Self-contained tasks**: `Files:` / `Spec:` / `Test:` / `Done when:`, 1 atomic commit passing `Test:` and commit hook. Put exact signatures, data shapes, **symbol/function anchors** (rules + tricky exceptions, not brittle line-number dumps), edge cases, and non-goals in `Spec:`.
    - **No gate-only work**: no test-only, lint-only, or changelog-only tasks (`/bs-run exec` does those).
 
 ### Step 5: Link Roadmap & Summary
@@ -78,7 +79,7 @@ Audits and tightens an existing plan against `$TARGET_REPO` (Must-not-break rule
      - No root is fixed by separate per-path tasks where one shared fix would cover them.
    - **Execution readiness (Step 4)**:
      - Tasks compile and pass tests sequentially without forward dependencies and obey **Changelog** (AGENTS.md) / **Docs** (AGENTS.md).
-     - **Small-model executability (Step 4.2)**: split any task with `Files:` globs, >3 source files, >150 changed lines or >40 edit sites, mixed API design + caller migration, bundled roots, or missing exact signatures, anchors (especially in >1,000-LOC files), or concrete `Test:` assertions. Past 15 tasks → propose sequential plans per **Blockers** (AGENTS.md).
+     - **Executability & sizing (Step 4.2)**: flag lazy `Files:` globs, mixed API design + unrelated migration, bundled roots, oversized logic tasks, over-fragmented mechanical tasks (arbitrary mid-file splits or multi-PR churn), brittle line-number dumps where a rule + symbol anchors + grep suffices, or missing signatures / `Test:` assertions. Past 15 tasks → propose sequential plans per **Blockers** (AGENTS.md).
    - **In-scope edge cases**: check touched callers, types, and `AGENTS.md` boundaries for missed interactions or broken invariants, without proposing features outside the `Scope Boundary Matrix`.
 3. **Revise & Summarize**:
    - Scope or design trade-off → ask the user per **Blockers** (AGENTS.md).
