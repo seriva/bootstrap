@@ -8,7 +8,7 @@ How a task is implemented (`/bs-task`, `Implementer`, `Defect Fixer`):
    1. Add only the tests it still lacks.
    2. Run them in a **Base checkout** (conventions-core) of `<BASE>`: they fail there when an earlier task in this plan did the work, and pass when a prerequisite plan did.
    3. Say which case it was in your report, and tick the task. Do not re-implement it.
-2. **Tests first**: write failing tests first (TDD) when applicable. For a plan task `Task <id>`, write them in its `Test:` file(s), targeting only its `Files:` and `Done when:`.
+2. **Tests first**: write failing tests first (TDD) when applicable. For a plan task `Task <id>`, write them in its `Test:` file(s), targeting only its `Files:`, `Spec:`, and `Done when:`.
    - Write the planned cases as given.
    - A planned case fails for a reason the task did not name → never swap it for one that passes. Find the mechanism (**Side sightings** (conventions-core)) and list the case under `### Deviations`.
 3. **Implement** the minimal fix or feature within the `AGENTS.md` boundaries.
