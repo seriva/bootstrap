@@ -43,12 +43,12 @@ Invoking `/bs-plan` authorizes inspecting code, running non-destructive probes a
    - **Flat task list**: write `- [ ] Task 1: ...`, `- [ ] Task 2: ...` in execution order under `## Implementation Tasks` (optional `### <Group>` headings are purely cosmetic for readability).
    - **Scope & size**:
      - **1 concern per task**: never mix API design with unrelated roots; exact paths in `Files:` (no lazy globs).
-     - **Size by complexity & tier**: *new logic* (`low` tier): **1–3 source files** (+tests), **~100–200 net logic LOC** (`high` tier: 3–6 files / ~300–400 LOC). *Mechanical transforms or pure data* (param threading, oracle-verified migrations, static tables, test retirement): **1 cohesive module/layer**—no arbitrary mid-file splits or multi-PR churn.
+     - **Size by complexity & tier**: *new logic* (`low` tier): **1–3 source files** (+tests), **~100–200 net logic LOC** (`high` tier: 3–6 files / ~300–400 LOC). *Mechanical transforms or pure data* (param threading, oracle-verified migrations, static tables, test retirement): **1 cohesive module/layer**—no arbitrary mid-file splits or multi-PR churn; for `low` tier, cap at **≤6 symbols** and **~50 hand edits** (above ~50 sites, use a transform script + fixture check or symbol/function-group splits).
      - **Plan size**: 5–12 tasks (hard max 15); split larger efforts into sequential plans via `**Related:**` and `plans/roadmap.md`.
      - **Cross-cutting refactors**: **Add → Shim/Dual-write → Migrate (per module/layer) → Drop** when one commit breaks tests or grows unreviewable; otherwise keep breaking changes atomic with their migrations.
      - Fold user-facing doc updates into the behaviour-changing task.
    - **Ordering**: put prerequisite work first so later tasks never rewrite earlier test assertions.
-   - **Self-contained tasks**: `Files:` / `Spec:` / `Test:` / `Done when:`, 1 atomic commit passing `Test:` and commit hook. Put exact signatures, data shapes, **symbol/function anchors** (rules + tricky exceptions, not brittle line-number dumps), edge cases, and non-goals in `Spec:`.
+   - **Self-contained tasks**: `Files:` / `Spec:` / `Test:` / `Done when:`, 1 atomic commit passing `Test:` and commit hook. Put exact signatures, data shapes, **symbol/function anchors** (rules + tricky exceptions, not brittle line-number dumps), **before → after grep count checks**, **1 before/after snippet** per pattern, **old → new signature tables** for param threading, **pseudocode** for tricky logic/concurrency, edge cases, and non-goals in `Spec:`.
    - **No gate-only work**: no test-only, lint-only, or changelog-only tasks (`/bs-run exec` does those).
 
 ### Step 5: Link Roadmap & Summary
@@ -79,7 +79,7 @@ Audits and tightens an existing plan against `$TARGET_REPO` (Must-not-break rule
      - No root is fixed by separate per-path tasks where one shared fix would cover them.
    - **Execution readiness (Step 4)**:
      - Tasks compile and pass tests sequentially without forward dependencies and obey **Changelog** (AGENTS.md) / **Docs** (AGENTS.md).
-     - **Executability & sizing (Step 4.2)**: flag lazy `Files:` globs, mixed API design + unrelated migration, bundled roots, oversized logic tasks, over-fragmented mechanical tasks (arbitrary mid-file splits or multi-PR churn), brittle line-number dumps where a rule + symbol anchors + grep suffices, or missing signatures / `Test:` assertions. Past 15 tasks → propose sequential plans per **Blockers** (AGENTS.md).
+     - **Executability & sizing (Step 4.2)**: flag lazy `Files:` globs, mixed API design + unrelated migration, bundled roots, oversized logic tasks, over-fragmented mechanical tasks (arbitrary mid-file splits or multi-PR churn), unscripted >50-site or >6-symbol `low`-tier tasks, brittle line-number dumps, or missing signatures / count checks / signature tables / pseudocode / `Test:` assertions. Past 15 tasks → propose sequential plans per **Blockers** (AGENTS.md).
    - **In-scope edge cases**: check touched callers, types, and `AGENTS.md` boundaries for missed interactions or broken invariants, without proposing features outside the `Scope Boundary Matrix`.
 3. **Revise & Summarize**:
    - Scope or design trade-off → ask the user per **Blockers** (AGENTS.md).
